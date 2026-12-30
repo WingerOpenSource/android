@@ -312,8 +312,9 @@ impl eframe::App for LauncherApp {
         let backend = self.backend.clone();
         let platform = self.platform.clone();
 
-        // Фон с плавными цветными пятнами.
-        let bg_painter = ctx.layer_painter(LayerId::new(Order::Background, Id::new("wdps_bg")));
+        // Фон рисуем в слое корневого Ui ДО панелей. Отдельный слой с Order::Background
+        // и другим Id сортируется по Id выше корневого слоя и перекрывал бы весь интерфейс.
+        let bg_painter = root_ui.painter().clone();
         ui::draw_background(&bg_painter, screen, time);
 
         let mut action: Option<BtnState> = None;
