@@ -1,0 +1,80 @@
+[package]
+name = "winger-dash-launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Winger Dash Launcher для Android — клиент в стиле Material Expressive 3 на Rust (eframe/egui)"
+
+[lib]
+name = "winger_dash_launcher"
+crate-type = ["cdylib"]
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = [
+    "glow",
+    "default_fonts",
+    "android-native-activity",
+] }
+egui = "0.37"
+winit = "0.30"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = "0.10"
+flate2 = "1"
+crc32fast = "1"
+libc = "0.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk = "0.9"
+
+# ---------------------------------------------------------------------------
+# Настройки Android-пакета для cargo-apk
+# ---------------------------------------------------------------------------
+[package.metadata.android]
+package = "com.wingerdash.launcher"
+apk_name = "WingerDashLauncher"
+resources = "assets/res"
+assets = "assets"
+build_targets = ["aarch64-linux-android"]
+strip = "strip"
+
+[package.metadata.android.sdk]
+min_sdk_version = 30
+target_sdk_version = 34
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.REQUEST_INSTALL_PACKAGES"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.KILL_BACKGROUND_PROCESSES"
+
+[[package.metadata.android.queries.package]]
+name = "com.mathieu.winger000000"
+
+[package.metadata.android.application]
+label = "Winger Dash"
+icon = "@mipmap/ic_launcher"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+uses_cleartext_traffic = true
+
+[package.metadata.android.application.activity]
+orientation = "portrait"
+launch_mode = "singleTask"
+exported = true
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|keyboard"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]

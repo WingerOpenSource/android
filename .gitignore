@@ -1,0 +1,16 @@
+# Сборочные артефакты
+/target/
+/dist/
+*.apk
+*.aab
+*.idsig
+
+# Лаунчер, встраиваемый в установщик (копируется в CI перед сборкой Installer)
+/Installer/assets/payload/launcher.apk
+
+# Локальные файлы IDE
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

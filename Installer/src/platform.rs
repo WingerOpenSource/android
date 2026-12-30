@@ -1,0 +1,495 @@
+//! Платформенный слой установщика: JNI-мост к PackageManager/PackageInstaller,
+//! чтение встроенного APK лаунчера из assets.
+
+use std::ffi::CString;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use jni::objects::{JObject, JString, JValue, JValueOwned};
+use jni::{JNIEnv, JavaVM};
+use winit::platform::android::activity::AndroidApp;
+
+pub const LAUNCHER_PACKAGE: &str = "com.wingerdash.launcher";
+pub const ASSET_LAUNCHER_APK: &str = "launcher.apk";
+
+const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
+const FLAG_UPDATE_CURRENT: i32 = 0x0800_0000;
+const FLAG_MUTABLE: i32 = 0x0200_0000;
+
+pub const INSTALL_RESULT_ACTION: &str = "com.wingerdash.installer.INSTALL_RESULT";
+const RECEIVER_CLASS: &str = "com/wingerdash/installer/InstallReceiver";
+const RECEIVER_NOT_EXPORTED: i32 = 4;
+
+pub const INSTALL_STATUS_SUCCESS: i32 = 0;
+pub const INSTALL_STATUS_PENDING_USER_ACTION: i32 = -1;
+pub const INSTALL_STATUS_NONE: i32 = 999;
+pub const INSTALL_STATUS_FAILURE: i32 = 1;
+pub const INSTALL_STATUS_ABORTED: i32 = 3;
+pub const INSTALL_STATUS_BLOCKED: i32 = 2;
+
+pub struct Platform {
+    app: AndroidApp,
+    vm_ptr: usize,
+    activity_ptr: usize,
+    files_dir: PathBuf,
+    package: String,
+}
+
+unsafe impl Send for Platform {}
+unsafe impl Sync for Platform {}
+
+fn clear_exc(env: &mut JNIEnv) {
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_clear();
+    }
+}
+
+fn as_obj<'a>(v: JValueOwned<'a>) -> Result<JObject<'a>, String> {
+    match v {
+        JValueOwned::Object(o) => Ok(o),
+        other => Err(format!("ожидался объект Java, получено {other:?}")),
+    }
+}
+
+fn as_bool(v: JValueOwned<'_>) -> bool {
+    matches!(v, JValueOwned::Bool(b) if b != 0)
+}
+
+fn as_int(v: JValueOwned<'_>) -> Result<i32, String> {
+    match v {
+        JValueOwned::Int(i) => Ok(i),
+        other => Err(format!("ожидалось число Java, получено {other:?}")),
+    }
+}
+
+fn jstring<'a>(env: &mut JNIEnv<'a>, s: &str) -> Result<JString<'a>, String> {
+    env.new_string(s).map_err(|e| format!("new_string: {e}"))
+}
+
+impl Platform {
+    pub fn new(app: AndroidApp) -> Arc<Self> {
+        let vm_ptr = app.vm_as_ptr() as usize;
+        let activity_ptr = app.activity_as_ptr() as usize;
+        let files_dir = app
+            .internal_data_path()
+            .unwrap_or_else(|| PathBuf::from("/data/local/tmp"));
+        let mut platform = Self {
+            app,
+            vm_ptr,
+            activity_ptr,
+            files_dir,
+            package: "com.wingerdash.installer".to_owned(),
+        };
+        if let Some(pkg) = platform.query_package_name() {
+            platform.package = pkg;
+        }
+        platform.register_receiver();
+        Arc::new(platform)
+    }
+
+    pub fn files_dir(&self) -> &PathBuf {
+        &self.files_dir
+    }
+
+    pub fn sdk_version(&self) -> i32 {
+        AndroidApp::sdk_version()
+    }
+
+    fn query_package_name(&self) -> Option<String> {
+        self.with_env(|env, activity| {
+            let name = env
+                .call_method(activity, "getPackageName", "()Ljava/lang/String;", &[])
+                .map_err(|e| format!("getPackageName: {e}"))?;
+            let s = as_obj(name)?;
+            let js = JString::from(s);
+            env.get_string(&js)
+                .map(|js| js.to_str().unwrap_or("").to_owned())
+                .map_err(|e| format!("get_string: {e}"))
+        })
+        .ok()
+    }
+
+    fn with_env<T>(
+        &self,
+        f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let vm = unsafe { JavaVM::from_raw(self.vm_ptr as *mut jni::sys::JavaVM) }
+            .map_err(|e| format!("JavaVM::from_raw: {e}"))?;
+        let mut guard = vm
+            .attach_current_thread()
+            .map_err(|e| format!("attach_current_thread: {e}"))?;
+        let env: &mut JNIEnv = &mut guard;
+        let activity = unsafe {
+            JObject::from_raw(self.activity_ptr as *mut std::ffi::c_void as jni::sys::jobject)
+        };
+        let out = f(env, &activity);
+        std::mem::forget(activity);
+        out
+    }
+
+    /// Читает встроенный APK лаунчера из assets.
+    pub fn read_launcher_apk(&self) -> Result<Vec<u8>, String> {
+        let am = self.app.asset_manager();
+        let name = CString::new(ASSET_LAUNCHER_APK).map_err(|e| format!("asset name: {e}"))?;
+        let mut asset = am
+            .open(&name)
+            .ok_or_else(|| "в установщике не найден встроенный APK лаунчера".to_owned())?;
+        let mut data = Vec::new();
+        asset
+            .read_to_end(&mut data)
+            .map_err(|e| format!("не удалось прочитать APK лаунчера: {e}"))?;
+        if data.len() < 4 || &data[..4] != b"PK\x03\x04" {
+            return Err("встроенный APK лаунчера повреждён".into());
+        }
+        Ok(data)
+    }
+
+    fn register_receiver(&self) {
+        let res = self.with_env(|env, activity| {
+            let receiver = env
+                .new_object(RECEIVER_CLASS, "()V", &[])
+                .map_err(|e| format!("InstallReceiver: {e}"))?;
+            let action = jstring(env, INSTALL_RESULT_ACTION)?;
+            let filter = env
+                .new_object(
+                    "android/content/IntentFilter",
+                    "(Ljava/lang/String;)V",
+                    &[JValue::Object(&action)],
+                )
+                .map_err(|e| format!("IntentFilter: {e}"))?;
+            if self.sdk_version() >= 33 {
+                let _ = env.call_method(
+                    activity,
+                    "registerReceiver",
+                    "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;I)Landroid/content/Intent;",
+                    &[
+                        JValue::Object(&receiver),
+                        JValue::Object(&filter),
+                        JValue::Int(RECEIVER_NOT_EXPORTED),
+                    ],
+                );
+            } else {
+                let _ = env.call_method(
+                    activity,
+                    "registerReceiver",
+                    "(Landroid/content/BroadcastReceiver;Landroid/content/IntentFilter;)Landroid/content/Intent;",
+                    &[JValue::Object(&receiver), JValue::Object(&filter)],
+                );
+            }
+            clear_exc(env);
+            Ok(())
+        });
+        if let Err(e) = res {
+            eprintln!("[wdps-installer] register_receiver: {e}");
+        }
+    }
+
+    pub fn is_package_installed(&self, pkg: &str) -> bool {
+        let pkg = pkg.to_owned();
+        self.with_env(|env, activity| {
+            let pm = env
+                .call_method(
+                    activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )
+                .map_err(|e| format!("getPackageManager: {e}"))?;
+            let pm = as_obj(pm)?;
+            let jpkg = jstring(env, &pkg)?;
+            match env.call_method(
+                &pm,
+                "getPackageInfo",
+                "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;",
+                &[JValue::Object(&jpkg), JValue::Int(0)],
+            ) {
+                Ok(_) => Ok(true),
+                Err(_) => {
+                    clear_exc(env);
+                    Ok(false)
+                }
+            }
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn can_request_package_installs(&self) -> bool {
+        self.with_env(|env, _activity| {
+            let cls = env
+                .find_class("android/provider/Settings")
+                .map_err(|e| format!("Settings: {e}"))?;
+            let res = env.call_static_method(cls, "canRequestPackageInstalls", "()Z", &[]);
+            match res {
+                Ok(v) => Ok(as_bool(v)),
+                Err(_) => {
+                    clear_exc(env);
+                    Ok(false)
+                }
+            }
+        })
+        .unwrap_or(false)
+    }
+
+    pub fn open_install_permission_settings(&self) {
+        let pkg = self.package.clone();
+        let _ = self.with_env(|env, activity| {
+            let action = jstring(env, "android.settings.MANAGE_UNKNOWN_APP_SOURCES")?;
+            let uri_s = jstring(env, &format!("package:{pkg}"))?;
+            let uri = env
+                .call_static_method(
+                    env.find_class("android/net/Uri").map_err(|e| format!("Uri: {e}"))?,
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[JValue::Object(&uri_s)],
+                )
+                .map_err(|e| format!("Uri.parse: {e}"))?;
+            let uri = as_obj(uri)?;
+            let intent = env
+                .new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[JValue::Object(&action), JValue::Object(&uri)],
+                )
+                .map_err(|e| format!("Intent: {e}"))?;
+            env.call_method(
+                &intent,
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+            )
+            .ok();
+            env.call_method(
+                activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[JValue::Object(&intent)],
+            )
+            .map_err(|e| format!("startActivity: {e}"))?;
+            Ok(())
+        });
+    }
+
+    /// Запускает установленный лаунчер.
+    pub fn launch_package(&self, pkg: &str) -> Result<(), String> {
+        let pkg = pkg.to_owned();
+        self.with_env(|env, activity| {
+            let pm = env
+                .call_method(
+                    activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )
+                .map_err(|e| format!("getPackageManager: {e}"))?;
+            let pm = as_obj(pm)?;
+            let jpkg = jstring(env, &pkg)?;
+            let launch = env
+                .call_method(
+                    &pm,
+                    "getLaunchIntentForPackage",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[JValue::Object(&jpkg)],
+                )
+                .map_err(|e| format!("getLaunchIntentForPackage: {e}"))?;
+            let intent = as_obj(launch)?;
+            if intent.as_raw().is_null() {
+                return Err("лаунчер не установлен".into());
+            }
+            env.call_method(
+                &intent,
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+            )
+            .map_err(|e| format!("addFlags: {e}"))?;
+            env.call_method(
+                activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[JValue::Object(&intent)],
+            )
+            .map_err(|e| format!("startActivity: {e}"))?;
+            Ok(())
+        })
+    }
+
+    pub fn reset_install_status(&self) {
+        let _ = self.with_env(|env, _activity| {
+            let cls = env
+                .find_class(RECEIVER_CLASS)
+                .map_err(|e| format!("InstallReceiver: {e}"))?;
+            let _ = env.call_static_method(cls, "reset", "()V", &[]);
+            clear_exc(env);
+            Ok(())
+        });
+    }
+
+    pub fn install_status(&self) -> i32 {
+        self.with_env(|env, _activity| {
+            let cls = env
+                .find_class(RECEIVER_CLASS)
+                .map_err(|e| format!("InstallReceiver: {e}"))?;
+            let v = env
+                .call_static_method(cls, "status", "()I", &[])
+                .map_err(|e| format!("status: {e}"))?;
+            as_int(v)
+        })
+        .unwrap_or(INSTALL_STATUS_NONE)
+    }
+
+    pub fn install_apk(&self, path: &std::path::Path) -> Result<(), String> {
+        let apk_len = std::fs::metadata(path)
+            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?
+            .len();
+        self.reset_install_status();
+        let path = path.to_path_buf();
+        self.with_env(move |env, activity| {
+            let pm = env
+                .call_method(
+                    activity,
+                    "getPackageManager",
+                    "()Landroid/content/pm/PackageManager;",
+                    &[],
+                )
+                .map_err(|e| format!("getPackageManager: {e}"))?;
+            let pm = as_obj(pm)?;
+            let installer = env
+                .call_method(
+                    &pm,
+                    "getPackageInstaller",
+                    "()Landroid/content/pm/PackageInstaller;",
+                    &[],
+                )
+                .map_err(|e| format!("getPackageInstaller: {e}"))?;
+            let installer = as_obj(installer)?;
+            let params = env
+                .new_object(
+                    "android/content/pm/PackageInstaller$SessionParams",
+                    "(I)V",
+                    &[JValue::Int(1)],
+                )
+                .map_err(|e| format!("SessionParams: {e}"))?;
+            let session_id = env
+                .call_method(
+                    &installer,
+                    "createSession",
+                    "(Landroid/content/pm/PackageInstaller$SessionParams;)I",
+                    &[JValue::Object(&params)],
+                )
+                .map_err(|e| format!("createSession: {e}"))?;
+            let session_id = as_int(session_id)?;
+
+            let result = (|| -> Result<(), String> {
+                let session = env
+                    .call_method(
+                        &installer,
+                        "openSession",
+                        "(I)Landroid/content/pm/PackageInstaller$Session;",
+                        &[JValue::Int(session_id)],
+                    )
+                    .map_err(|e| format!("openSession: {e}"))?;
+                let session = as_obj(session)?;
+                let base_name = jstring(env, "base.apk")?;
+                let pfd = env
+                    .call_method(
+                        &session,
+                        "openWrite",
+                        "(Ljava/lang/String;JJ)Landroid/os/ParcelFileDescriptor;",
+                        &[
+                            JValue::Object(&base_name),
+                            JValue::Long(0),
+                            JValue::Long(apk_len as i64),
+                        ],
+                    )
+                    .map_err(|e| format!("openWrite: {e}"))?;
+                let pfd = as_obj(pfd)?;
+                let fd = env
+                    .call_method(&pfd, "getFd", "()I", &[])
+                    .map_err(|e| format!("getFd: {e}"))?;
+                let fd = as_int(fd)?;
+                let dup_fd = unsafe { libc::dup(fd) };
+                if dup_fd < 0 {
+                    let _ = env.call_method(&session, "close", "()V", &[]);
+                    return Err("не удалось продублировать дескриптор сессии установки".into());
+                }
+                let write_res = (|| -> std::io::Result<()> {
+                    use std::io::Write as _;
+                    use std::os::unix::io::FromRawFd;
+                    let mut f = unsafe { std::fs::File::from_raw_fd(dup_fd) };
+                    let mut src = std::fs::File::open(&path)?;
+                    let mut buf = vec![0u8; 256 * 1024];
+                    loop {
+                        let n = std::io::Read::read(&mut src, &mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        f.write_all(&buf[..n])?;
+                    }
+                    let _ = f.sync_data();
+                    Ok(())
+                })();
+                if let Err(e) = write_res {
+                    let _ = env.call_method(&pfd, "close", "()V", &[]);
+                    let _ = env.call_method(&session, "close", "()V", &[]);
+                    return Err(format!("не удалось записать APK в сессию установки: {e}"));
+                }
+                let _ = env.call_method(&pfd, "close", "()V", &[]);
+                clear_exc(env);
+
+                let action = jstring(env, INSTALL_RESULT_ACTION)?;
+                let intent = env
+                    .new_object(
+                        "android/content/Intent",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&action)],
+                    )
+                    .map_err(|e| format!("Intent: {e}"))?;
+                let pkg = jstring(env, &self.package)?;
+                env.call_method(
+                    &intent,
+                    "setPackage",
+                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                    &[JValue::Object(&pkg)],
+                )
+                .map_err(|e| format!("Intent.setPackage: {e}"))?;
+                let pi = env
+                    .call_static_method(
+                        env.find_class("android/app/PendingIntent")
+                            .map_err(|e| format!("PendingIntent: {e}"))?,
+                        "getBroadcast",
+                        "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
+                        &[
+                            JValue::Object(activity),
+                            JValue::Int(0),
+                            JValue::Object(&intent),
+                            JValue::Int(FLAG_UPDATE_CURRENT | FLAG_MUTABLE),
+                        ],
+                    )
+                    .map_err(|e| format!("PendingIntent.getBroadcast: {e}"))?;
+                let pi = as_obj(pi)?;
+                env.call_method(
+                    &session,
+                    "commit",
+                    "(Landroid/content/IntentSender;)V",
+                    &[JValue::Object(&pi)],
+                )
+                .map_err(|e| format!("commit: {e}"))?;
+                let _ = env.call_method(&session, "close", "()V", &[]);
+                clear_exc(env);
+                Ok(())
+            })();
+
+            if result.is_err() {
+                let _ = env.call_method(
+                    &installer,
+                    "abandonSession",
+                    "(I)V",
+                    &[JValue::Int(session_id)],
+                );
+                clear_exc(env);
+            }
+            result
+        })
+    }
+}
