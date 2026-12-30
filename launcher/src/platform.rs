@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use jni::objects::{JObject, JString, JValue, JValueOwned};
+use jni::objects::{GlobalRef, JObject, JString, JValue, JValueOwned};
 use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
@@ -32,6 +32,9 @@ pub struct Platform {
     files_dir: PathBuf,
     work_dir: PathBuf,
     package: String,
+    /// Глобальная ссылка на класс com.wingerdash.launcher.InstallReceiver,
+    /// загруженный через ClassLoader активности.
+    receiver_class: Option<GlobalRef>,
 }
 
 unsafe impl Send for Platform {}
@@ -83,12 +86,42 @@ impl Platform {
             files_dir,
             work_dir,
             package: "com.wingerdash.launcher".to_owned(),
+            receiver_class: None,
         };
         if let Some(pkg) = platform.query_package_name() {
             platform.package = pkg;
         }
+        platform.receiver_class = platform.load_app_class(RECEIVER_CLASS);
         platform.register_receiver();
         Arc::new(platform)
+    }
+
+    /// Загружает класс приложения через ClassLoader активности.
+    /// `FindClass` из нативного потока видит только системные классы, поэтому классы
+    /// из `classes.dex` загружаются именно так.
+    fn load_app_class(&self, class_name: &str) -> Option<GlobalRef> {
+        let dotted = class_name.replace('/', ".");
+        self.with_env(|env, activity| {
+            let loader = env
+                .call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+                .map_err(|e| format!("getClassLoader: {e}"))?;
+            let loader = as_obj(loader)?;
+            let jname = jstring(env, &dotted)?;
+            let cls = env
+                .call_method(
+                    &loader,
+                    "loadClass",
+                    "(Ljava/lang/String;)Ljava/lang/Class;",
+                    &[JValue::Object(&jname)],
+                )
+                .map_err(|e| format!("loadClass({dotted}): {e}"))?;
+            let cls = as_obj(cls)?;
+            let global = env
+                .new_global_ref(&cls)
+                .map_err(|e| format!("new_global_ref: {e}"))?;
+            Ok(global)
+        })
+        .ok()
     }
 
     fn query_package_name(&self) -> Option<String> {
@@ -135,15 +168,24 @@ impl Platform {
             JObject::from_raw(self.activity_ptr as *mut std::ffi::c_void as jni::sys::jobject)
         };
         let out = f(env, &activity);
+        if out.is_err() {
+            // Не оставляем «висящее» Java-исключение на потоке: иначе последующие JNI-вызовы
+            // (в том числе внутри winit/eframe на потоке android_main) завершаются сбоем.
+            clear_exc(env);
+        }
         std::mem::forget(activity);
         out
     }
 
     /// Регистрирует приёмник результата установки PackageInstaller.
     fn register_receiver(&self) {
+        let Some(class) = self.receiver_class.as_ref() else {
+            eprintln!("[wdps] класс InstallReceiver не загружен (проверьте hasCode и classes.dex)");
+            return;
+        };
         let res = self.with_env(|env, activity| {
             let receiver = env
-                .new_object(RECEIVER_CLASS, "()V", &[])
+                .new_object(class, "()V", &[])
                 .map_err(|e| format!("InstallReceiver: {e}"))?;
             let action = jstring(env, INSTALL_RESULT_ACTION)?;
             let filter = env
@@ -523,11 +565,11 @@ impl Platform {
 
     /// Сбрасывает статус установки перед новой сессией PackageInstaller.
     pub fn reset_install_status(&self) {
+        let Some(class) = self.receiver_class.as_ref() else {
+            return;
+        };
         let _ = self.with_env(|env, _activity| {
-            let cls = env
-                .find_class(RECEIVER_CLASS)
-                .map_err(|e| format!("InstallReceiver: {e}"))?;
-            let _ = env.call_static_method(cls, "reset", "()V", &[]);
+            let _ = env.call_static_method(class, "reset", "()V", &[]);
             clear_exc(env);
             Ok(())
         });
@@ -535,12 +577,12 @@ impl Platform {
 
     /// Последний статус установки из InstallReceiver (999 — ещё нет результата).
     pub fn install_status(&self) -> i32 {
+        let Some(class) = self.receiver_class.as_ref() else {
+            return INSTALL_STATUS_NONE;
+        };
         self.with_env(|env, _activity| {
-            let cls = env
-                .find_class(RECEIVER_CLASS)
-                .map_err(|e| format!("InstallReceiver: {e}"))?;
             let v = env
-                .call_static_method(cls, "status", "()I", &[])
+                .call_static_method(class, "status", "()I", &[])
                 .map_err(|e| format!("status: {e}"))?;
             as_int(v)
         })

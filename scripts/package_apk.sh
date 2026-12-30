@@ -30,9 +30,13 @@ echo "== d8 =="
 "$BUILD_TOOLS/d8" --lib "$PLATFORM_JAR" --min-api 30 \
   --output "$WORK/dex" $(find "$WORK/classes" -name '*.class')
 
-echo "== add classes.dex =="
+echo "== patch manifest (hasCode=true) =="
+python3 "$(dirname "$0")/patch_manifest.py" "$RAW" "$WORK/apk"
+
+echo "== add classes.dex + manifest =="
 cp "$RAW" "$WORK/apk/app.apk"
 (cd "$WORK/dex" && zip -q "$WORK/apk/app.apk" classes.dex)
+(cd "$WORK/apk" && zip -q "$WORK/apk/app.apk" AndroidManifest.xml)
 
 echo "== zipalign =="
 # 16-КиБ выравнивание .so (Android 15+) и 4-байтное выравнивание остальных записей.

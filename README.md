@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/WingerOpenSource/android/releases/latest"><b>Скачать установщик</b></a>
+  <a href="https://github.com/WingerOpenSource/android/releases/latest"><b>Скачать APK</b></a>
   &nbsp;·&nbsp;
   <a href="https://dsc.gg/wdps"><b>Discord-сервер</b></a>
   &nbsp;·&nbsp;
@@ -30,15 +30,15 @@
 
 | | |
 |---|---|
+| **Один APK** | Лаунчер и установщик игры — в одном приложении, отдельный установщик не нужен |
 | **Кнопка состояния игры** | Одна большая кнопка внизу сама меняет цвет, надпись и действие |
 | **Установка в один клик** | Игра скачивается с Google Drive, подготавливается и сразу открывается системный установщик |
 | **Без иконки на рабочем столе** | После установки игра не появляется среди приложений — запуск только через лаунчер |
 | **Автозапуск игры** | Сразу после установки лаунчер сам открывает игру |
 | **Удаление игры** | Одна кнопка **«Удалить игру»** в настройках |
 | **Автообновления** | Если вышла новая версия, вместо «Играть» / «Установить» появляется жёлтая кнопка **«Обновить»** |
-| **Настройки** | Версия лаунчера `1.0`, проверка обновлений, удаление игры, ссылки на Discord, Google Drive и GitHub |
+| **Настройки** | Версия лаунчера `1.1`, проверка обновлений, удаление игры, ссылки на Discord, Google Drive и GitHub |
 | **Discord-сервер** | Длинная кнопка слева от кнопки настроек |
-| **Установщик** | Отдельный APK с пошаговой установкой и плавными переходами |
 | **Android 11+** | Минимальная версия — Android 11 (API 30), собрано под `arm64-v8a` |
 
 ### Кнопка состояния
@@ -55,11 +55,9 @@
 
 ## Установка
 
-1. Скачайте **`WingerDashSetup.apk`** со страницы [релизов](https://github.com/WingerOpenSource/android/releases/latest).
-2. Откройте файл и пройдите шаги установщика: приветствие → разрешение на установку → установка → готово.
-3. Нажмите **«Открыть лаунчер»** — лаунчер установлен, игра ставится из него.
-
-Можно обойтись и без установщика: скачайте `WingerDashLauncher.apk` и установите напрямую.
+1. Скачайте **`WingerDashLauncher.apk`** со страницы [релизов](https://github.com/WingerOpenSource/android/releases/latest).
+2. Откройте файл и установите лаунчер (Android попросит разрешить установку из этого источника).
+3. Запустите **Winger Dash** — игра ставится прямо из лаунчера синей кнопкой **«Установить»**.
 
 > При первой установке игры Android попросит разрешить лаунчеру «Установку неизвестных приложений».
 > Лаунчер сам откроет нужный экран настроек и продолжит установку после выдачи разрешения.
@@ -75,7 +73,7 @@
 
 Открываются кнопкой-шестерёнкой в правом верхнем углу (слева от неё — кнопка Discord).
 
-- **Версия лаунчера** — `1.0`
+- **Версия лаунчера** — `1.1`
 - **Проверить обновления** — проверка GitHub Releases; при наличии новой версии — установка по кнопке
 - **Удалить игру** — одной кнопкой: удаляет игру с устройства и локальные файлы лаунчера
 - **Discord-сервер** — https://dsc.gg/wdps
@@ -92,21 +90,21 @@
 
 ## Сборка из исходников
 
-Проект — Cargo-workspace, приложения написаны на **Rust** (eframe/egui + OpenGL ES):
+Проект написан на **Rust** (eframe/egui + OpenGL ES):
 
 ```
 .
 ├─ launcher/      лаунчер (Rust + eframe/egui), java/ — приёмник результата установки
-├─ Installer/     установщик (Rust + eframe/egui), встраивает APK лаунчера в assets/payload
 ├─ keystore/      ключ подписи APK
-├─ scripts/       package_apk.sh — добавление classes.dex, zipalign, apksigner
+├─ scripts/       package_apk.sh — classes.dex, патч hasCode, zipalign, apksigner
+│                 patch_manifest.py — включает android:hasCode="true"
 └─ .github/workflows/build.yml   сборка и релиз через GitHub Actions
 ```
 
 Все сборки выполняются в **GitHub Actions** (`ubuntu-latest`, workflow `Build`):
 
-- push в `main` — сборка и загрузка артефактов (`WingerDashLauncher.apk`, `WingerDashSetup.apk`);
-- тег вида `v1.0` — дополнительно публикуется GitHub Release с обоими APK.
+- push в `main` — сборка и загрузка артефакта `WingerDashLauncher.apk`;
+- тег вида `v1.1` — дополнительно публикуется GitHub Release с `WingerDashLauncher.apk`.
 
 Сборка вручную (нужны Android SDK, NDK 26 и Java 17):
 
@@ -116,9 +114,6 @@ export ANDROID_HOME=... ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264
 export CARGO_APK_RELEASE_KEYSTORE=$PWD/keystore/release.p12 CARGO_APK_RELEASE_KEYSTORE_PASSWORD=wingerdash
 cargo apk build --release -p winger-dash-launcher
 bash scripts/package_apk.sh target/release/apk/*/WingerDashLauncher*.apk launcher/java dist/WingerDashLauncher.apk
-cp dist/WingerDashLauncher.apk Installer/assets/payload/launcher.apk
-cargo apk build --release -p wdps-installer
-bash scripts/package_apk.sh target/release/apk/*/WingerDashSetup*.apk Installer/java dist/WingerDashSetup.apk
 ```
 
 ## Ссылки
@@ -130,7 +125,8 @@ bash scripts/package_apk.sh target/release/apk/*/WingerDashSetup*.apk Installer/
 
 ## История версий
 
-- **v1.0** — первый релиз для Android: лаунчер (Material Expressive 3, тёмная тема, кнопка состояния игры, Discord, настройки, удаление игры, автообновление) и установщик с пошаговой установкой. Поддержка Android 11+.
+- **v1.1** — исправлено падение при запуске на Android 11 (JNI-исключение при загрузке класса приёмника установки и `hasCode="false"` в манифесте); оставлен один APK — лаунчер, отдельный установщик удалён.
+- **v1.0** — первый релиз для Android: лаунчер в стиле Material Expressive 3 (тёмная тема, кнопка состояния игры, Discord, настройки, удаление игры, автообновление) и установщик. Поддержка Android 11+.
 
 ## Лицензия
 
