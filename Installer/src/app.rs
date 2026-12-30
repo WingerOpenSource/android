@@ -287,7 +287,8 @@ impl InstallerApp {
 }
 
 impl eframe::App for InstallerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx: egui::Context = root_ui.ctx().clone();
         let now = Instant::now();
         let gap = now.duration_since(self.last_instant);
         let dt = gap.as_secs_f32().clamp(0.0, 0.1);
@@ -364,7 +365,7 @@ impl eframe::App for InstallerApp {
                 top: 18,
                 bottom: 24,
             }))
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 // Шапка: название и версия.
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {

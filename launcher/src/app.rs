@@ -233,7 +233,8 @@ fn button_style(state: BtnState) -> (&'static str, ui::IconFn, Color32, Color32)
 }
 
 impl eframe::App for LauncherApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, root_ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx: egui::Context = root_ui.ctx().clone();
         let now = Instant::now();
         let gap = now.duration_since(self.last_instant);
         let dt = gap.as_secs_f32().clamp(0.0, 0.1);
@@ -322,7 +323,7 @@ impl eframe::App for LauncherApp {
         // ------------------------------------------------------------------
         // Нижняя панель: прогресс + кнопка состояния игры
         // ------------------------------------------------------------------
-        egui::TopBottomPanel::bottom("state_bar")
+        egui::Panel::bottom("state_bar")
             .frame(
                 egui::Frame::new()
                     .fill(Color32::TRANSPARENT)
@@ -334,7 +335,7 @@ impl eframe::App for LauncherApp {
                     }),
             )
             .show_separator_line(false)
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 if let Some(task) = &snap.task {
                     let w = ui.available_width();
                     let (rect, _) = ui.allocate_exact_size(vec2(w, 92.0), Sense::hover());
@@ -399,7 +400,7 @@ impl eframe::App for LauncherApp {
         // ------------------------------------------------------------------
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
-            .show(ctx, |ui| {
+            .show(root_ui, |ui| {
                 // Верхняя строка: длинная кнопка Discord слева от настроек.
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -615,7 +616,7 @@ impl eframe::App for LauncherApp {
                     .order(Order::Tooltip)
                     .anchor(Align2::CENTER_BOTTOM, [0.0, -118.0])
                     .interactable(false)
-                    .show(ctx, |ui| {
+                    .show(&ctx, |ui| {
                         egui::Frame::new()
                             .fill(Color32::from_rgba_unmultiplied(bg.r(), bg.g(), bg.b(), a))
                             .corner_radius(CornerRadius::same(20))
@@ -679,7 +680,7 @@ impl eframe::App for LauncherApp {
             egui::Area::new(Id::new("settings_sheet"))
                 .order(Order::Foreground)
                 .fixed_pos(pos2(screen.left(), y))
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     egui::Frame::new()
                         .fill(theme::SURFACE_2)
                         .corner_radius(CornerRadius {
@@ -878,7 +879,7 @@ impl eframe::App for LauncherApp {
             egui::Area::new(Id::new("confirm_dialog"))
                 .order(Order::Tooltip)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(&ctx, |ui| {
                     let w = (screen.width() - 56.0).clamp(260.0, 380.0);
                     egui::Frame::new()
                         .fill(theme::SURFACE_3)
@@ -970,7 +971,7 @@ impl eframe::App for LauncherApp {
                 egui::Area::new(Id::new("error_dialog"))
                     .order(Order::Tooltip)
                     .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
-                    .show(ctx, |ui| {
+                    .show(&ctx, |ui| {
                         let w = (screen.width() - 48.0).clamp(270.0, 400.0);
                         egui::Frame::new()
                             .fill(theme::SURFACE_3)

@@ -238,9 +238,12 @@ impl Platform {
         let _ = self.with_env(|env, activity| {
             let action = jstring(env, "android.settings.MANAGE_UNKNOWN_APP_SOURCES")?;
             let uri_s = jstring(env, &format!("package:{pkg}"))?;
+            let uri_cls = env
+                .find_class("android/net/Uri")
+                .map_err(|e| format!("Uri: {e}"))?;
             let uri = env
                 .call_static_method(
-                    env.find_class("android/net/Uri").map_err(|e| format!("Uri: {e}"))?,
+                    uri_cls,
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
                     &[JValue::Object(&uri_s)],
@@ -278,9 +281,12 @@ impl Platform {
         let _ = self.with_env(|env, activity| {
             let action = jstring(env, "android.intent.action.VIEW")?;
             let uri_s = jstring(env, &url)?;
+            let uri_cls = env
+                .find_class("android/net/Uri")
+                .map_err(|e| format!("Uri: {e}"))?;
             let uri = env
                 .call_static_method(
-                    env.find_class("android/net/Uri").map_err(|e| format!("Uri: {e}"))?,
+                    uri_cls,
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
                     &[JValue::Object(&uri_s)],
@@ -453,8 +459,11 @@ impl Platform {
                     }
                 };
                 let js = JString::from(name);
-                if let Ok(s) = env.get_string(&js) {
-                    let s = s.to_str().unwrap_or("");
+                let value = env
+                    .get_string(&js)
+                    .map(|s| s.to_str().unwrap_or("").to_owned())
+                    .ok();
+                if let Some(s) = value {
                     if s == GAME_PACKAGE || s.starts_with(&format!("{GAME_PACKAGE}:")) {
                         return Ok(true);
                     }
@@ -470,9 +479,12 @@ impl Platform {
         self.with_env(|env, activity| {
             let action = jstring(env, "android.intent.action.DELETE")?;
             let uri_s = jstring(env, &format!("package:{GAME_PACKAGE}"))?;
+            let uri_cls = env
+                .find_class("android/net/Uri")
+                .map_err(|e| format!("Uri: {e}"))?;
             let uri = env
                 .call_static_method(
-                    env.find_class("android/net/Uri").map_err(|e| format!("Uri: {e}"))?,
+                    uri_cls,
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
                     &[JValue::Object(&uri_s)],
@@ -628,9 +640,12 @@ impl Platform {
                 let pkg = jstring(env, &self.package)?;
                 env.call_method(&intent, "setPackage", "(Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(&pkg)])
                     .map_err(|e| format!("Intent.setPackage: {e}"))?;
+                let pi_cls = env
+                    .find_class("android/app/PendingIntent")
+                    .map_err(|e| format!("PendingIntent: {e}"))?;
                 let pi = env
                     .call_static_method(
-                        env.find_class("android/app/PendingIntent").map_err(|e| format!("PendingIntent: {e}"))?,
+                        pi_cls,
                         "getBroadcast",
                         "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
                         &[
@@ -666,9 +681,13 @@ impl Platform {
     /// Отменяет сессию установки (если пользователь нажал «Остановить»).
     pub fn abandon_session(&self, session_id: i32) {
         let _ = self.with_env(|env, activity| {
-            let pm = env.call_method(activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?;
+            let pm = env
+                .call_method(activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])
+                .map_err(|e| format!("getPackageManager: {e}"))?;
             let pm = as_obj(pm)?;
-            let installer = env.call_method(&pm, "getPackageInstaller", "()Landroid/content/pm/PackageInstaller;", &[])?;
+            let installer = env
+                .call_method(&pm, "getPackageInstaller", "()Landroid/content/pm/PackageInstaller;", &[])
+                .map_err(|e| format!("getPackageInstaller: {e}"))?;
             let installer = as_obj(installer)?;
             let _ = env.call_method(&installer, "abandonSession", "(I)V", &[JValue::Int(session_id)]);
             clear_exc(env);

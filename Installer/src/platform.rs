@@ -236,9 +236,12 @@ impl Platform {
         let _ = self.with_env(|env, activity| {
             let action = jstring(env, "android.settings.MANAGE_UNKNOWN_APP_SOURCES")?;
             let uri_s = jstring(env, &format!("package:{pkg}"))?;
+            let uri_cls = env
+                .find_class("android/net/Uri")
+                .map_err(|e| format!("Uri: {e}"))?;
             let uri = env
                 .call_static_method(
-                    env.find_class("android/net/Uri").map_err(|e| format!("Uri: {e}"))?,
+                    uri_cls,
                     "parse",
                     "(Ljava/lang/String;)Landroid/net/Uri;",
                     &[JValue::Object(&uri_s)],
@@ -453,10 +456,12 @@ impl Platform {
                     &[JValue::Object(&pkg)],
                 )
                 .map_err(|e| format!("Intent.setPackage: {e}"))?;
+                let pi_cls = env
+                    .find_class("android/app/PendingIntent")
+                    .map_err(|e| format!("PendingIntent: {e}"))?;
                 let pi = env
                     .call_static_method(
-                        env.find_class("android/app/PendingIntent")
-                            .map_err(|e| format!("PendingIntent: {e}"))?,
+                        pi_cls,
                         "getBroadcast",
                         "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
                         &[
