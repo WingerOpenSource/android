@@ -35,7 +35,8 @@ cp "$RAW" "$WORK/apk/app.apk"
 (cd "$WORK/dex" && zip -q "$WORK/apk/app.apk" classes.dex)
 
 echo "== zipalign =="
-"$BUILD_TOOLS/zipalign" -f -P 16 -p 4 "$WORK/apk/app.apk" "$WORK/apk/app-aligned.apk"
+# 16-КиБ выравнивание .so (Android 15+) и 4-байтное выравнивание остальных записей.
+"$BUILD_TOOLS/zipalign" -f -P 16 4 "$WORK/apk/app.apk" "$WORK/apk/app-aligned.apk"
 
 echo "== apksigner =="
 "$BUILD_TOOLS/apksigner" sign \
