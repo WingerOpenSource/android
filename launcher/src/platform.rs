@@ -57,11 +57,12 @@ fn take_exception(env: &mut JNIEnv) -> Option<String> {
                 env.call_method(&exc_obj, "toString", "()Ljava/lang/String;", &[])
             {
                 let js = JString::from(o);
-                if let Ok(s) = env.get_string(&js) {
-                    let text = s.to_str().unwrap_or("").trim().to_owned();
-                    if !text.is_empty() {
-                        return Some(text);
-                    }
+                let text = match env.get_string(&js) {
+                    Ok(s) => s.to_str().unwrap_or("").trim().to_owned(),
+                    Err(_) => String::new(),
+                };
+                if !text.is_empty() {
+                    return Some(text);
                 }
             }
             clear_exc(env);
