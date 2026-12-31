@@ -274,6 +274,102 @@ impl Platform {
         .unwrap_or(true)
     }
 
+    /// Проверяет, выдан ли лаунчеру доступ к хранилищу устройства (Android 11+).
+    pub fn has_storage_permission(&self) -> bool {
+        if self.sdk_version() < 30 {
+            return true;
+        }
+        self.with_env(|env, _activity| {
+            let cls = env
+                .find_class("android/os/Environment")
+                .map_err(|e| format!("Environment: {e}"))?;
+            let res = env.call_static_method(cls, "isExternalStorageManager", "()Z", &[]);
+            match res {
+                Ok(v) => Ok(as_bool(v)),
+                Err(_) => {
+                    clear_exc(env);
+                    Ok(false)
+                }
+            }
+        })
+        .unwrap_or(false)
+    }
+
+    /// Открывает системный запрос разрешения доступа к хранилищу (Android 11+),
+    /// чтобы после скачивания APK лаунчер мог открыть установщик.
+    pub fn ensure_storage_permission(&self) {
+        if self.sdk_version() < 30 || self.has_storage_permission() {
+            return;
+        }
+        let pkg = self.package.clone();
+        let opened = self.with_env(move |env, activity| {
+            let action = jstring(env, "android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION")?;
+            let uri_s = jstring(env, &format!("package:{pkg}"))?;
+            let uri_cls = env
+                .find_class("android/net/Uri")
+                .map_err(|e| format!("Uri: {e}"))?;
+            let uri = env
+                .call_static_method(
+                    uri_cls,
+                    "parse",
+                    "(Ljava/lang/String;)Landroid/net/Uri;",
+                    &[JValue::Object(&uri_s)],
+                )
+                .map_err(|e| format!("Uri.parse: {e}"))?;
+            let uri = as_obj(uri)?;
+            let intent = env
+                .new_object(
+                    "android/content/Intent",
+                    "(Ljava/lang/String;Landroid/net/Uri;)V",
+                    &[JValue::Object(&action), JValue::Object(&uri)],
+                )
+                .map_err(|e| format!("Intent: {e}"))?;
+            env.call_method(
+                &intent,
+                "addFlags",
+                "(I)Landroid/content/Intent;",
+                &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+            )
+            .ok();
+            env.call_method(
+                activity,
+                "startActivity",
+                "(Landroid/content/Intent;)V",
+                &[JValue::Object(&intent)],
+            )
+            .map_err(|e| format!("startActivity: {e}"))?;
+            Ok(())
+        });
+        if opened.is_err() {
+            // Запасной вариант — общий экран «Доступ ко всем файлам».
+            let _ = self.with_env(|env, activity| {
+                let action = jstring(env, "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION")?;
+                let intent = env
+                    .new_object(
+                        "android/content/Intent",
+                        "(Ljava/lang/String;)V",
+                        &[JValue::Object(&action)],
+                    )
+                    .map_err(|e| format!("Intent: {e}"))?;
+                env.call_method(
+                    &intent,
+                    "addFlags",
+                    "(I)Landroid/content/Intent;",
+                    &[JValue::Int(FLAG_ACTIVITY_NEW_TASK)],
+                )
+                .ok();
+                env.call_method(
+                    activity,
+                    "startActivity",
+                    "(Landroid/content/Intent;)V",
+                    &[JValue::Object(&intent)],
+                )
+                .map_err(|e| format!("startActivity: {e}"))?;
+                Ok(())
+            });
+        }
+    }
+
     /// Открывает системные настройки «Установка неизвестных приложений» для лаунчера.
     pub fn open_install_permission_settings(&self) {
         let pkg = self.package.clone();

@@ -55,6 +55,7 @@ pub struct LauncherApp {
     btn_bg: Color32,
     btn_inited: bool,
     update_checked: bool,
+    storage_permission_checked: bool,
 }
 
 fn approach(cur: f32, target: f32, dt: f32, speed: f32) -> f32 {
@@ -158,6 +159,7 @@ impl LauncherApp {
             btn_bg: theme::BLUE,
             btn_inited: false,
             update_checked: false,
+            storage_permission_checked: false,
         }
     }
 
@@ -251,6 +253,10 @@ impl eframe::App for LauncherApp {
         }
         if self.first_frame {
             self.first_frame = false;
+        }
+        if !self.storage_permission_checked {
+            self.storage_permission_checked = true;
+            self.platform.ensure_storage_permission();
         }
         if !self.update_checked && time > 1.0 {
             self.update_checked = true;

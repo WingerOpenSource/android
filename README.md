@@ -21,7 +21,7 @@
   &nbsp;·&nbsp;
   <a href="https://dsc.gg/wdps"><b>Discord-сервер</b></a>
   &nbsp;·&nbsp;
-  <a href="https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=drive_link"><b>APK игры</b></a>
+  <a href="https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=sharing"><b>APK игры</b></a>
 </p>
 
 ---
@@ -37,7 +37,8 @@
 | **Автозапуск игры** | Сразу после установки лаунчер сам открывает игру |
 | **Удаление игры** | Одна кнопка **«Удалить игру»** в настройках |
 | **Автообновления** | Если вышла новая версия, вместо «Играть» / «Установить» появляется жёлтая кнопка **«Обновить»** |
-| **Настройки** | Версия лаунчера `1.2`, проверка обновлений, удаление игры, ссылки на Discord, Google Drive и GitHub |
+| **Настройки** | Версия лаунчера `1.3`, проверка обновлений, удаление игры, ссылки на Discord, Google Drive и GitHub |
+| **Доступ к хранилищу** | На Android 11+ при запуске запрашивается разрешение доступа к хранилищу — чтобы после загрузки APK открывался установщик |
 | **Discord-сервер** | Длинная кнопка слева от кнопки настроек |
 | **Android 11+** | Минимальная версия — Android 11 (API 30), собрано под `arm64-v8a` |
 
@@ -73,7 +74,7 @@
 
 Открываются кнопкой-шестерёнкой в правом верхнем углу (слева от неё — кнопка Discord).
 
-- **Версия лаунчера** — `1.2`
+- **Версия лаунчера** — `1.3`
 - **Проверить обновления** — проверка GitHub Releases; при наличии новой версии — установка по кнопке
 - **Удалить игру** — одной кнопкой: удаляет игру с устройства и локальные файлы лаунчера
 - **Discord-сервер** — https://dsc.gg/wdps
@@ -118,13 +119,14 @@ bash scripts/package_apk.sh target/release/apk/*/WingerDashLauncher*.apk launche
 
 ## Ссылки
 
-- **APK игры (Google Drive):** https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=drive_link
+- **APK игры (Google Drive):** https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=sharing
 - **Discord:** https://dsc.gg/wdps
 - **Релизы:** https://github.com/WingerOpenSource/android/releases
 - **Исходники:** https://github.com/WingerOpenSource/android
 
 ## История версий
 
+- **v1.3** — обновлена ссылка на APK игры; на Android 11+ при запуске запрашивается разрешение доступа к хранилищу устройства.
 - **v1.2** — исправлен пустой экран: фон рисовался в отдельном слое поверх интерфейса; теперь фон рисуется под панелями.
 - **v1.1** — исправлено падение при запуске на Android 11 (JNI-исключение при загрузке класса приёмника установки и `hasCode="false"` в манифесте); оставлен один APK — лаунчер, отдельный установщик удалён.
 - **v1.0** — первый релиз для Android: лаунчер в стиле Material Expressive 3 (тёмная тема, кнопка состояния игры, Discord, настройки, удаление игры, автообновление) и установщик. Поддержка Android 11+.

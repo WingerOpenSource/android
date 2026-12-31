@@ -60,6 +60,15 @@ name = "android.permission.REQUEST_INSTALL_PACKAGES"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.KILL_BACKGROUND_PROCESSES"
 
+[[package.metadata.android.uses_permission]]
+name = "android.permission.MANAGE_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.READ_EXTERNAL_STORAGE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WRITE_EXTERNAL_STORAGE"
+
 [[package.metadata.android.queries.package]]
 name = "com.mathieu.winger000000"
 

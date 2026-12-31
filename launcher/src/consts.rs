@@ -1,12 +1,12 @@
 //! Общие константы лаунчера Winger Dash для Android.
 
 pub const APP_NAME: &str = "Winger Dash";
-pub const LAUNCHER_VERSION: &str = "1.2";
+pub const LAUNCHER_VERSION: &str = "1.3";
 pub const LAUNCHER_VERSION_FULL: &str = env!("CARGO_PKG_VERSION");
 
 /// Страница игры на Google Drive.
 pub const GAME_PAGE_URL: &str =
-    "https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=drive_link";
+    "https://drive.google.com/file/d/1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae/view?usp=sharing";
 /// Прямая ссылка для скачивания APK игры.
 pub const GAME_DOWNLOAD_URL: &str =
     "https://drive.usercontent.google.com/download?id=1NXwFf9N-Kqt-Aidp1WtbQOLEhJ-M7Sae&export=download&confirm=t";
