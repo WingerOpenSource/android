@@ -46,6 +46,35 @@ fn clear_exc(env: &mut JNIEnv) {
     }
 }
 
+/// Забирает текст Java-исключения (и очищает его), чтобы показать понятную ошибку.
+fn take_exception(env: &mut JNIEnv) -> Option<String> {
+    if let Ok(true) = env.exception_check() {
+        let exc = env.exception_occurred().ok();
+        let _ = env.exception_clear();
+        if let Some(exc) = exc {
+            let exc_obj = JObject::from(exc);
+            if let Ok(JValueOwned::Object(o)) =
+                env.call_method(&exc_obj, "toString", "()Ljava/lang/String;", &[])
+            {
+                let js = JString::from(o);
+                if let Ok(s) = env.get_string(&js) {
+                    let text = s.to_str().unwrap_or("").trim().to_owned();
+                    if !text.is_empty() {
+                        return Some(text);
+                    }
+                }
+            }
+            clear_exc(env);
+        }
+        return Some("Java exception".to_owned());
+    }
+    None
+}
+
+fn java_error(env: &mut JNIEnv, e: jni::errors::Error) -> String {
+    take_exception(env).unwrap_or_else(|| format!("{e}"))
+}
+
 fn as_obj<'a>(v: JValueOwned<'a>) -> Result<JObject<'a>, String> {
     match v {
         JValueOwned::Object(o) => Ok(o),
@@ -687,9 +716,8 @@ impl Platform {
 
     /// Устанавливает APK через PackageInstaller (системный диалог подтверждения).
     pub fn install_apk(&self, path: &std::path::Path) -> Result<(), String> {
-        let apk_len = std::fs::metadata(path)
-            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?
-            .len();
+        std::fs::metadata(path)
+            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
         self.reset_install_status();
         let path = path.to_path_buf();
         self.with_env(move |env, activity| {
@@ -721,53 +749,73 @@ impl Platform {
             let session_id = as_int(session_id)?;
 
             let result = (|| -> Result<(), String> {
-                let session = env
-                    .call_method(&installer, "openSession", "(I)Landroid/content/pm/PackageInstaller$Session;", &[JValue::Int(session_id)])
-                    .map_err(|e| format!("openSession: {e}"))?;
+                let session = match env.call_method(
+                    &installer,
+                    "openSession",
+                    "(I)Landroid/content/pm/PackageInstaller$Session;",
+                    &[JValue::Int(session_id)],
+                ) {
+                    Ok(v) => v,
+                    Err(e) => return Err(format!("openSession: {}", java_error(env, e))),
+                };
                 let session = as_obj(session)?;
                 let base_name = jstring(env, "base.apk")?;
-                let pfd = env
-                    .call_method(
-                        &session,
-                        "openWrite",
-                        "(Ljava/lang/String;JJ)Landroid/os/ParcelFileDescriptor;",
-                        &[JValue::Object(&base_name), JValue::Long(0), JValue::Long(apk_len as i64)],
-                    )
-                    .map_err(|e| format!("openWrite: {e}"))?;
-                let pfd = as_obj(pfd)?;
-                let fd = env
-                    .call_method(&pfd, "getFd", "()I", &[])
-                    .map_err(|e| format!("getFd: {e}"))?;
-                let fd = as_int(fd)?;
-
-                // Пишем APK в дубликат дескриптора: оригинал остаётся за ParcelFileDescriptor.
-                let dup_fd = unsafe { libc::dup(fd) };
-                if dup_fd < 0 {
-                    let _ = env.call_method(&session, "close", "()V", &[]);
-                    return Err("не удалось продублировать дескриптор сессии установки".into());
-                }
-                let write_res = (|| -> std::io::Result<()> {
-                    use std::io::Write as _;
-                    use std::os::unix::io::FromRawFd;
-                    let mut f = unsafe { std::fs::File::from_raw_fd(dup_fd) };
-                    let mut src = std::fs::File::open(&path)?;
+                // Публичный API PackageInstaller.Session.openWrite возвращает OutputStream
+                // (не ParcelFileDescriptor), поэтому пишем APK через методы OutputStream.
+                let stream = match env.call_method(
+                    &session,
+                    "openWrite",
+                    "(Ljava/lang/String;JJ)Ljava/io/OutputStream;",
+                    &[JValue::Object(&base_name), JValue::Long(0), JValue::Long(-1)],
+                ) {
+                    Ok(v) => v,
+                    Err(e) => return Err(format!("openWrite: {}", java_error(env, e))),
+                };
+                let stream = as_obj(stream)?;
+                let write_res = (|| -> Result<(), String> {
+                    let mut src = std::fs::File::open(&path)
+                        .map_err(|e| format!("не удалось открыть APK: {e}"))?;
                     let mut buf = vec![0u8; 256 * 1024];
                     loop {
-                        let n = std::io::Read::read(&mut src, &mut buf)?;
+                        use std::io::Read as _;
+                        let n = src
+                            .read(&mut buf)
+                            .map_err(|e| format!("ошибка чтения APK: {e}"))?;
                         if n == 0 {
                             break;
                         }
-                        f.write_all(&buf[..n])?;
+                        let arr = env
+                            .byte_array_from_slice(&buf[..n])
+                            .map_err(|e| format!("byte_array: {e}"))?;
+                        if let Err(e) = env.call_method(
+                            &stream,
+                            "write",
+                            "([BII)V",
+                            &[
+                                JValue::Object(&arr),
+                                JValue::Int(0),
+                                JValue::Int(n as i32),
+                            ],
+                        ) {
+                            let msg = java_error(env, e);
+                            let _ = env.delete_local_ref(arr);
+                            return Err(format!("запись APK: {msg}"));
+                        }
+                        let _ = env.delete_local_ref(arr);
                     }
-                    let _ = f.sync_data();
+                    if let Err(e) = env.call_method(&stream, "flush", "()V", &[]) {
+                        return Err(format!("flush: {}", java_error(env, e)));
+                    }
+                    if let Err(e) = env.call_method(&stream, "close", "()V", &[]) {
+                        return Err(format!("close: {}", java_error(env, e)));
+                    }
                     Ok(())
                 })();
                 if let Err(e) = write_res {
-                    let _ = env.call_method(&pfd, "close", "()V", &[]);
-                    let _ = env.call_method(&session, "close", "()V", &[]);
-                    return Err(format!("не удалось записать APK в сессию установки: {e}"));
+                    let _ = env.call_method(&stream, "close", "()V", &[]);
+                    clear_exc(env);
+                    return Err(e);
                 }
-                let _ = env.call_method(&pfd, "close", "()V", &[]);
                 clear_exc(env);
 
                 // PendingIntent на наш broadcast-приёмник.
