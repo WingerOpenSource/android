@@ -1,5 +1,8 @@
 //! Точка входа Winger Dash Launcher для Android (NativeActivity + eframe/egui).
 
+#[macro_use]
+mod i18n;
+
 mod apksign;
 mod app;
 mod backend;
@@ -39,6 +42,7 @@ pub fn android_main(app: winit::platform::android::activity::AndroidApp) {
     diag(&app, "android_main: start", true);
     let platform = platform::Platform::new(app.clone());
     diag(&app, "android_main: platform ready", false);
+    i18n::set(platform.saved_language());
     let options = eframe::NativeOptions {
         android_app: Some(app.clone()),
         ..Default::default()
