@@ -77,21 +77,27 @@ fn lp(data: &[u8]) -> Vec<u8> {
 }
 
 fn u16_at(buf: &[u8], off: usize) -> Result<u16, String> {
-    let b = buf.get(off..off + 2).ok_or_else(|| "повреждённый ZIP: обрезанное поле u16".to_owned())?;
+    let b = buf.get(off..off + 2).ok_or_else(|| tr!(
+        "повреждённый ZIP: обрезанное поле u16",
+        "corrupted ZIP: truncated u16 field"
+    ).to_owned())?;
     Ok(u16::from_le_bytes([b[0], b[1]]))
 }
 
 fn u32_at(buf: &[u8], off: usize) -> Result<u32, String> {
-    let b = buf.get(off..off + 4).ok_or_else(|| "повреждённый ZIP: обрезанное поле u32".to_owned())?;
+    let b = buf.get(off..off + 4).ok_or_else(|| tr!(
+        "повреждённый ZIP: обрезанное поле u32",
+        "corrupted ZIP: truncated u32 field"
+    ).to_owned())?;
     Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
 fn parse_eocd(file: &mut File, len: u64) -> Result<Eocd, String> {
     let tail_len = len.min(70_000) as usize;
     file.seek(SeekFrom::Start(len - tail_len as u64))
-        .map_err(|e| format!("чтение ZIP: {e}"))?;
+        .map_err(|e| trf!("чтение ZIP: {e}", "reading the ZIP: {e}"))?;
     let mut tail = vec![0u8; tail_len];
-    file.read_exact(&mut tail).map_err(|e| format!("чтение ZIP: {e}"))?;
+    file.read_exact(&mut tail).map_err(|e| trf!("чтение ZIP: {e}", "reading the ZIP: {e}"))?;
     let mut found = None;
     if tail.len() >= 22 {
         for pos in (0..=tail.len() - 22).rev() {
@@ -104,13 +110,19 @@ fn parse_eocd(file: &mut File, len: u64) -> Result<Eocd, String> {
             }
         }
     }
-    let pos = found.ok_or_else(|| "в APK не найден конец центрального каталога (ZIP)".to_owned())?;
+    let pos = found.ok_or_else(|| tr!(
+        "в APK не найден конец центрального каталога (ZIP)",
+        "the end of the ZIP central directory was not found in the APK"
+    ).to_owned())?;
     let eocd = &tail[pos..];
     let total_entries = u16_at(eocd, 10)?;
     let cd_size = u32_at(eocd, 12)?;
     let cd_off = u32_at(eocd, 16)?;
     if total_entries == 0xFFFF || cd_size == 0xFFFF_FFFF || cd_off == 0xFFFF_FFFF {
-        return Err("APK/архив в формате ZIP64 не поддерживается".into());
+        return Err(tr!(
+            "APK/архив в формате ZIP64 не поддерживается",
+            "ZIP64 APKs/archives are not supported"
+        ).into());
     }
     Ok(Eocd {
         total_entries,
@@ -135,15 +147,24 @@ fn parse_cd(cd: &[u8], count: usize) -> Result<Vec<Entry>, String> {
         let comment_len = u16_at(cd, pos + 32)? as usize;
         let local_off = u32_at(cd, pos + 42)? as u64;
         if comp_size == 0xFFFF_FFFF || local_off == 0xFFFF_FFFF {
-            return Err("APK/архив в формате ZIP64 не поддерживается".into());
+            return Err(tr!(
+                "APK/архив в формате ZIP64 не поддерживается",
+                "ZIP64 APKs/archives are not supported"
+            ).into());
         }
         let name_bytes = cd
             .get(pos + 46..pos + 46 + name_len)
-            .ok_or_else(|| "повреждённый центральный каталог ZIP".to_owned())?;
+            .ok_or_else(|| tr!(
+                "повреждённый центральный каталог ZIP",
+                "corrupted ZIP central directory"
+            ).to_owned())?;
         let name = String::from_utf8_lossy(name_bytes).into_owned();
         let cd_len = 46 + name_len + extra_len + comment_len;
         if pos + cd_len > cd.len() {
-            return Err("повреждённый центральный каталог ZIP".into());
+            return Err(tr!(
+                "повреждённый центральный каталог ZIP",
+                "corrupted ZIP central directory"
+            ).into());
         }
         entries.push(Entry {
             name,
@@ -161,7 +182,7 @@ fn parse_cd(cd: &[u8], count: usize) -> Result<Vec<Entry>, String> {
         pos += cd_len;
     }
     if entries.is_empty() {
-        return Err("центральный каталог ZIP пуст".into());
+        return Err(tr!("центральный каталог ZIP пуст", "the ZIP central directory is empty").into());
     }
     Ok(entries)
 }
@@ -179,7 +200,10 @@ fn patch_manifest(manifest: &[u8]) -> Result<Vec<u8>, String> {
         patched = true;
     }
     if !patched {
-        return Err("в манифесте игры не найдена категория LAUNCHER".into());
+        return Err(tr!(
+            "в манифесте игры не найдена категория LAUNCHER",
+            "the LAUNCHER category was not found in the game manifest"
+        ).into());
     }
     Ok(out)
 }
@@ -253,7 +277,7 @@ impl ApkDigest {
 /// Собирает блок подписи APK Signature Scheme v2 (один подписант, RSA PKCS#1 v1.5 SHA-256).
 fn build_v2_block(digest: &[u8; 32]) -> Result<Vec<u8>, String> {
     let key = RsaPrivateKey::from_pkcs8_der(GAME_KEY_PK8)
-        .map_err(|e| format!("не удалось прочитать ключ подписи: {e}"))?;
+        .map_err(|e| trf!("не удалось прочитать ключ подписи: {e}", "could not read the signing key: {e}"))?;
     let signing_key = SigningKey::<Sha256>::new(key);
 
     // digests: последовательность { алгоритм, дайджест }
@@ -276,7 +300,7 @@ fn build_v2_block(digest: &[u8; 32]) -> Result<Vec<u8>, String> {
     let signature = signing_key.sign(&signed_data);
     let sig_bytes = signature.to_vec();
     if sig_bytes.len() != 256 {
-        return Err(format!("неожиданная длина подписи RSA: {}", sig_bytes.len()));
+        return Err(trf!("неожиданная длина подписи RSA: {}", "unexpected RSA signature length: {}", sig_bytes.len()));
     }
 
     let mut sig_entry = Vec::with_capacity(4 + sig_bytes.len());
@@ -309,18 +333,18 @@ fn build_v2_block(digest: &[u8; 32]) -> Result<Vec<u8>, String> {
 /// Перепаковывает APK: убирает категорию LAUNCHER из манифеста, сохраняет выравнивание
 /// всех записей и подписывает результат схемой v2.
 pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, String> {
-    let mut file = File::open(src).map_err(|e| format!("не удалось открыть APK игры: {e}"))?;
-    let len = file.metadata().map_err(|e| format!("APK игры: {e}"))?.len();
+    let mut file = File::open(src).map_err(|e| trf!("не удалось открыть APK игры: {e}", "could not open the game APK: {e}"))?;
+    let len = file.metadata().map_err(|e| trf!("APK игры: {e}", "game APK: {e}"))?.len();
     if len < 22 {
-        return Err("файл игры слишком мал для APK".into());
+        return Err(tr!("файл игры слишком мал для APK", "the game file is too small to be an APK").into());
     }
 
     let eocd = parse_eocd(&mut file, len)?;
     let cd_off = eocd.cd_off as u64;
     let cd_size = eocd.cd_size as usize;
     let mut cd = vec![0u8; cd_size];
-    file.seek(SeekFrom::Start(cd_off)).map_err(|e| format!("чтение ZIP: {e}"))?;
-    file.read_exact(&mut cd).map_err(|e| format!("чтение ZIP: {e}"))?;
+    file.seek(SeekFrom::Start(cd_off)).map_err(|e| trf!("чтение ZIP: {e}", "reading the ZIP: {e}"))?;
+    file.read_exact(&mut cd).map_err(|e| trf!("чтение ZIP: {e}", "reading the ZIP: {e}"))?;
     let entries = parse_cd(&cd, eocd.total_entries as usize)?;
 
     // Порядок записей в файле — по смещению локального заголовка.
@@ -330,12 +354,15 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
     let manifest_idx = entries
         .iter()
         .position(|e| e.name == "AndroidManifest.xml")
-        .ok_or_else(|| "в APK игры нет AndroidManifest.xml".to_owned())?;
+        .ok_or_else(|| tr!(
+            "в APK игры нет AndroidManifest.xml",
+            "the game APK has no AndroidManifest.xml"
+        ).to_owned())?;
     let manifest = &entries[manifest_idx];
     let manifest_pos_in_order = order
         .iter()
         .position(|&i| i == manifest_idx)
-        .ok_or_else(|| "некорректный ZIP игры".to_owned())?;
+        .ok_or_else(|| tr!("некорректный ZIP игры", "the game ZIP is invalid").to_owned())?;
     let manifest_start = manifest.local_off;
     let manifest_end = order
         .get(manifest_pos_in_order + 1)
@@ -343,34 +370,43 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
         .unwrap_or(cd_off);
     let manifest_old_total = manifest_end
         .checked_sub(manifest_start)
-        .ok_or_else(|| "некорректные смещения ZIP игры".to_owned())? as usize;
+        .ok_or_else(|| tr!(
+            "некорректные смещения ZIP игры",
+            "the game ZIP has invalid offsets"
+        ).to_owned())? as usize;
 
     // Читаем и распаковываем манифест.
     let mut header = [0u8; 30];
-    file.seek(SeekFrom::Start(manifest_start)).map_err(|e| format!("чтение APK: {e}"))?;
-    file.read_exact(&mut header).map_err(|e| format!("чтение APK: {e}"))?;
+    file.seek(SeekFrom::Start(manifest_start)).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
+    file.read_exact(&mut header).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
     if &header[0..4] != LOCAL_SIG {
-        return Err("повреждён локальный заголовок AndroidManifest.xml".into());
+        return Err(tr!(
+            "повреждён локальный заголовок AndroidManifest.xml",
+            "the local header of AndroidManifest.xml is corrupted"
+        ).into());
     }
     let name_len = manifest.name_len as usize;
     let extra_len = manifest.extra_len as usize;
     let data_start = manifest_start + 30 + name_len as u64 + extra_len as u64;
     let mut comp = vec![0u8; manifest.comp_size as usize];
-    file.seek(SeekFrom::Start(data_start)).map_err(|e| format!("чтение APK: {e}"))?;
-    file.read_exact(&mut comp).map_err(|e| format!("чтение APK: {e}"))?;
+    file.seek(SeekFrom::Start(data_start)).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
+    file.read_exact(&mut comp).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
     let raw_manifest = match manifest.method {
         0 => comp.clone(),
         8 => {
             let mut out = Vec::with_capacity(manifest.uncomp_size as usize);
             DeflateDecoder::new(&comp[..])
                 .read_to_end(&mut out)
-                .map_err(|e| format!("не удалось распаковать манифест игры: {e}"))?;
+                .map_err(|e| trf!("не удалось распаковать манифест игры: {e}", "could not unpack the game manifest: {e}"))?;
             out
         }
-        other => return Err(format!("неизвестный метод сжатия манифеста: {other}")),
+        other => return Err(trf!("неизвестный метод сжатия манифеста: {other}", "unknown manifest compression method: {other}")),
     };
     if raw_manifest.len() != manifest.uncomp_size as usize {
-        return Err("размер манифеста игры не совпал с ожидаемым".into());
+        return Err(tr!(
+            "размер манифеста игры не совпал с ожидаемым",
+            "the game manifest size does not match"
+        ).into());
     }
 
     let patched_manifest = patch_manifest(&raw_manifest)?;
@@ -378,8 +414,8 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
     let mut new_comp = Vec::new();
     {
         let mut enc = DeflateEncoder::new(&mut new_comp, Compression::new(6));
-        enc.write_all(&patched_manifest).map_err(|e| format!("сжатие манифеста: {e}"))?;
-        enc.finish().map_err(|e| format!("сжатие манифеста: {e}"))?;
+        enc.write_all(&patched_manifest).map_err(|e| trf!("сжатие манифеста: {e}", "compressing the manifest: {e}"))?;
+        enc.finish().map_err(|e| trf!("сжатие манифеста: {e}", "compressing the manifest: {e}"))?;
     }
     let new_crc = crc32(&patched_manifest);
 
@@ -389,7 +425,10 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
     let pad = ((manifest_old_total as i64 - base_total as i64).rem_euclid(4096)) as usize;
     let new_extra_len = pad;
     if new_extra_len > u16::MAX as usize {
-        return Err("не удалось выровнять манифест в APK игры".into());
+        return Err(tr!(
+            "не удалось выровнять манифест в APK игры",
+            "could not align the manifest in the game APK"
+        ).into());
     }
     let new_total = base_total + new_extra_len;
     let delta: i64 = new_total as i64 - manifest_old_total as i64;
@@ -423,10 +462,10 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
     let _ = eocd.comment_len;
 
     // Пишем новый APK и параллельно считаем дайджест секции 1 (содержимое ZIP-записей).
-    let out_file = File::create(dst).map_err(|e| format!("не удалось создать {}: {e}", dst.display()))?;
+    let out_file = File::create(dst).map_err(|e| trf!("не удалось создать {}: {e}", "could not create {}: {e}", dst.display()))?;
     let mut out = BufWriter::with_capacity(256 * 1024, out_file);
     let mut digest = ApkDigest::new();
-    let mut src_reader = BufReader::with_capacity(256 * 1024, File::open(src).map_err(|e| format!("APK игры: {e}"))?);
+    let mut src_reader = BufReader::with_capacity(256 * 1024, File::open(src).map_err(|e| trf!("APK игры: {e}", "game APK: {e}"))?);
     let mut cursor: u64 = 0;
 
     let mut copy_range = |reader: &mut BufReader<File>,
@@ -438,13 +477,13 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
         if to <= from {
             return Ok(());
         }
-        reader.seek(SeekFrom::Start(from)).map_err(|e| format!("чтение APK: {e}"))?;
+        reader.seek(SeekFrom::Start(from)).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
         let mut remaining = to - from;
         let mut buf = vec![0u8; 256 * 1024];
         while remaining > 0 {
             let want = (remaining as usize).min(buf.len());
-            reader.read_exact(&mut buf[..want]).map_err(|e| format!("чтение APK: {e}"))?;
-            out.write_all(&buf[..want]).map_err(|e| format!("запись APK: {e}"))?;
+            reader.read_exact(&mut buf[..want]).map_err(|e| trf!("чтение APK: {e}", "reading the APK: {e}"))?;
+            out.write_all(&buf[..want]).map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
             digest.feed(&buf[..want]);
             remaining -= want as u64;
         }
@@ -458,9 +497,9 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
             .unwrap_or(cd_off);
         if idx == manifest_idx {
             copy_range(&mut src_reader, &mut out, &mut digest, cursor, manifest_start)?;
-            out.write_all(&new_header).map_err(|e| format!("запись APK: {e}"))?;
+            out.write_all(&new_header).map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
             digest.feed(&new_header);
-            out.write_all(&new_comp).map_err(|e| format!("запись APK: {e}"))?;
+            out.write_all(&new_comp).map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
             digest.feed(&new_comp);
             cursor = manifest_end;
         } else {
@@ -479,9 +518,9 @@ pub fn hide_from_home_screen(src: &Path, dst: &Path) -> Result<RepackOutcome, St
     let final_digest = digest.finish();
 
     let block = build_v2_block(&final_digest)?;
-    out.write_all(&block).map_err(|e| format!("запись подписи APK: {e}"))?;
-    out.write_all(&new_cd).map_err(|e| format!("запись APK: {e}"))?;
-    out.write_all(&new_eocd).map_err(|e| format!("запись APK: {e}"))?;
-    out.flush().map_err(|e| format!("запись APK: {e}"))?;
+    out.write_all(&block).map_err(|e| trf!("запись подписи APK: {e}", "writing the APK signature: {e}"))?;
+    out.write_all(&new_cd).map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
+    out.write_all(&new_eocd).map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
+    out.flush().map_err(|e| trf!("запись APK: {e}", "writing the APK: {e}"))?;
     Ok(RepackOutcome::Patched)
 }

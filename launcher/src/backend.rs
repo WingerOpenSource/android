@@ -40,17 +40,21 @@ fn update_task(shared: &Arc<Mutex<Shared>>, ctx: &egui::Context, f: impl FnOnce(
 }
 
 pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["Б", "КБ", "МБ", "ГБ", "ТБ"];
+    let units = if crate::i18n::is_english() {
+        ["B", "KB", "MB", "GB", "TB"]
+    } else {
+        ["Б", "КБ", "МБ", "ГБ", "ТБ"]
+    };
     let mut value = bytes as f64;
     let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
+    while value >= 1024.0 && unit + 1 < units.len() {
         value /= 1024.0;
         unit += 1;
     }
     if unit == 0 {
-        format!("{bytes} Б")
+        trf!("{bytes} Б", "{bytes} B")
     } else {
-        format!("{value:.1} {}", UNITS[unit])
+        format!("{value:.1} {}", units[unit])
     }
 }
 
@@ -84,7 +88,7 @@ fn build_client() -> Result<reqwest::blocking::Client, String> {
         .connect_timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::limited(10))
         .build()
-        .map_err(|e| format!("HTTP клиент: {e}"))
+        .map_err(|e| trf!("HTTP клиент: {e}", "HTTP client: {e}"))
 }
 
 impl Backend {
@@ -137,7 +141,7 @@ impl Backend {
                     s.pending_install = false;
                     s.pending_update = false;
                     s.auto_launch_at = None;
-                    s.show_toast("Установка остановлена", ToastKind::Info);
+                    s.show_toast(tr!("Установка остановлена", "Installation stopped"), ToastKind::Info);
                     changed = true;
                 }
 
@@ -147,7 +151,7 @@ impl Backend {
                         s.task = None;
                         s.installed = true;
                         s.auto_launch_at = Some(Instant::now());
-                        s.show_toast("Игра установлена", ToastKind::Success);
+                        s.show_toast(tr!("Игра установлена", "The game is installed"), ToastKind::Success);
                         changed = true;
                     } else if status != INSTALL_STATUS_NONE
                         && status != INSTALL_STATUS_PENDING_USER_ACTION
@@ -155,10 +159,16 @@ impl Backend {
                         s.pending_install = false;
                         s.task = None;
                         match status {
-                            3 => s.show_toast("Установка отменена", ToastKind::Info),
+                            3 => s.show_toast(tr!(
+                                "Установка отменена",
+                                "Installation cancelled"
+                            ), ToastKind::Info),
                             2 => {
                                 s.show_toast(
-                                    "Разрешите установку неизвестных приложений",
+                                    tr!(
+                                        "Разрешите установку неизвестных приложений",
+                                        "Allow installing unknown apps"
+                                    ),
                                     ToastKind::Error,
                                 );
                                 drop(s);
@@ -169,7 +179,7 @@ impl Backend {
                             other => {
                                 s.error = Some(AppError::new(
                                     errors::INVALID_SERVER,
-                                    format!("Система отклонила APK игры (код {other})"),
+                                    trf!("Система отклонила APK игры (код {other})", "The system rejected the game APK (code {other})"),
                                 ));
                             }
                         }
@@ -181,7 +191,7 @@ impl Backend {
                     if status == INSTALL_STATUS_SUCCESS {
                         s.pending_update = false;
                         s.task = None;
-                        s.show_toast("Обновление установлено", ToastKind::Success);
+                        s.show_toast(tr!("Обновление установлено", "Update installed"), ToastKind::Success);
                         changed = true;
                     } else if status != INSTALL_STATUS_PENDING_USER_ACTION {
                         s.pending_update = false;
@@ -189,7 +199,7 @@ impl Backend {
                         if status != 3 {
                             s.error = Some(AppError::new(
                                 errors::CONNECT_ERR,
-                                format!("Не удалось установить обновление (код {status})"),
+                                trf!("Не удалось установить обновление (код {status})", "Could not install the update (code {status})"),
                             ));
                         }
                         changed = true;
@@ -198,7 +208,7 @@ impl Backend {
 
                 if s.pending_uninstall && !s.installed {
                     s.pending_uninstall = false;
-                    s.show_toast("Игра удалена", ToastKind::Success);
+                    s.show_toast(tr!("Игра удалена", "The game was deleted"), ToastKind::Success);
                     changed = true;
                 }
 
@@ -267,7 +277,10 @@ impl Backend {
                 drop(s);
                 self.platform.open_install_permission_settings();
                 let mut s = self.shared.lock().unwrap();
-                s.show_toast("Разрешите установку неизвестных приложений", ToastKind::Info);
+                s.show_toast(tr!(
+                    "Разрешите установку неизвестных приложений",
+                    "Allow installing unknown apps"
+                ), ToastKind::Info);
                 drop(s);
                 self.ctx.request_repaint();
                 return;
@@ -277,8 +290,8 @@ impl Backend {
             let cancel = Arc::new(AtomicBool::new(false));
             s.task = Some(Task {
                 kind: TaskKind::Download,
-                title: "Загрузка игры…".into(),
-                detail: "Подключение к серверу…".into(),
+                title: tr!("Загрузка игры…", "Downloading the game…").into(),
+                detail: tr!("Подключение к серверу…", "Connecting to the server…").into(),
                 fraction: None,
                 cancel: cancel.clone(),
                 session_id: None,
@@ -299,7 +312,7 @@ impl Backend {
             std::fs::create_dir_all(&work).map_err(|e| {
                 fail(
                     errors::DEL_ERR,
-                    format!("Не удалось подготовить папку для загрузки: {e}"),
+                    trf!("Не удалось подготовить папку для загрузки: {e}", "Could not prepare the download folder: {e}"),
                 )
             })?;
             let src = work.join("game.apk");
@@ -310,8 +323,11 @@ impl Backend {
             }
             update_task(&self.shared, &self.ctx, |t| {
                 t.kind = TaskKind::Prepare;
-                t.title = "Подготовка игры…".into();
-                t.detail = "Скрываем иконку с рабочего стола и подписываем APK".into();
+                t.title = tr!("Подготовка игры…", "Preparing the game…").into();
+                t.detail = tr!(
+                    "Скрываем иконку с рабочего стола и подписываем APK",
+                    "Hiding the home screen icon and signing the APK"
+                ).into();
                 t.fraction = None;
             });
             let signed = work.join("game-signed.apk");
@@ -328,8 +344,11 @@ impl Backend {
             }
             update_task(&self.shared, &self.ctx, |t| {
                 t.kind = TaskKind::Install;
-                t.title = "Установка игры…".into();
-                t.detail = "Подтвердите установку в системном окне".into();
+                t.title = tr!("Установка игры…", "Installing the game…").into();
+                t.detail = tr!(
+                    "Подтвердите установку в системном окне",
+                    "Confirm the installation in the system dialog"
+                ).into();
                 t.fraction = None;
             });
             self.platform
@@ -340,8 +359,11 @@ impl Backend {
                 s.pending_install = true;
                 if let Some(t) = s.task.as_mut() {
                     t.kind = TaskKind::Install;
-                    t.title = "Установка игры…".into();
-                    t.detail = "Подтвердите установку в системном окне".into();
+                    t.title = tr!("Установка игры…", "Installing the game…").into();
+                    t.detail = tr!(
+                        "Подтвердите установку в системном окне",
+                        "Confirm the installation in the system dialog"
+                    ).into();
                     t.fraction = None;
                 }
             }
@@ -355,7 +377,7 @@ impl Backend {
                 let _ = std::fs::remove_dir_all(&work);
                 let mut s = self.shared.lock().unwrap();
                 s.task = None;
-                s.show_toast("Загрузка остановлена", ToastKind::Info);
+                s.show_toast(tr!("Загрузка остановлена", "Download stopped"), ToastKind::Info);
                 drop(s);
                 self.ctx.request_repaint();
             }
@@ -382,11 +404,11 @@ impl Backend {
         let mut resp = client
             .get(url)
             .send()
-            .map_err(|e| fail(errors::INVALID_SERVER, format!("Нет связи с сервером: {e}")))?;
+            .map_err(|e| fail(errors::INVALID_SERVER, trf!("Нет связи с сервером: {e}", "Cannot reach the server: {e}")))?;
         if !resp.status().is_success() {
             return Err(fail(
                 errors::INVALID_SERVER,
-                format!("Сервер ответил кодом {}", resp.status().as_u16()),
+                trf!("Сервер ответил кодом {}", "The server responded with code {}", resp.status().as_u16()),
             ));
         }
         let content_type = resp
@@ -402,7 +424,10 @@ impl Backend {
             if confirm.is_empty() {
                 return Err(fail(
                     errors::INVALID_SERVER,
-                    "Сервер вернул страницу вместо файла игры",
+                    tr!(
+                        "Сервер вернул страницу вместо файла игры",
+                        "The server returned a page instead of the game file"
+                    ),
                 ));
             }
             let sep = if url.contains('?') { '&' } else { '?' };
@@ -413,11 +438,11 @@ impl Backend {
             resp = client
                 .get(&retry)
                 .send()
-                .map_err(|e| fail(errors::INVALID_SERVER, format!("Нет связи с сервером: {e}")))?;
+                .map_err(|e| fail(errors::INVALID_SERVER, trf!("Нет связи с сервером: {e}", "Cannot reach the server: {e}")))?;
             if !resp.status().is_success() {
                 return Err(fail(
                     errors::INVALID_SERVER,
-                    format!("Сервер ответил кодом {}", resp.status().as_u16()),
+                    trf!("Сервер ответил кодом {}", "The server responded with code {}", resp.status().as_u16()),
                 ));
             }
         }
@@ -426,7 +451,7 @@ impl Backend {
         let mut file = std::fs::File::create(dest).map_err(|e| {
             fail(
                 errors::DEL_ERR,
-                format!("Не удалось создать файл {}: {e}", dest.display()),
+                trf!("Не удалось создать файл {}: {e}", "Could not create the file {}: {e}", dest.display()),
             )
         })?;
         let mut buf = vec![0u8; 128 * 1024];
@@ -434,9 +459,9 @@ impl Backend {
         let started = Instant::now();
         let mut last_ui = Instant::now();
         let title = if kind == TaskKind::UpdateDownload {
-            "Загрузка обновления…"
+            tr!("Загрузка обновления…", "Downloading the update…")
         } else {
-            "Загрузка игры…"
+            tr!("Загрузка игры…", "Downloading the game…")
         };
         loop {
             if cancel.load(Ordering::Relaxed) {
@@ -447,7 +472,7 @@ impl Backend {
                 Ok(0) => break,
                 Ok(n) => {
                     file.write_all(&buf[..n]).map_err(|e| {
-                        fail(errors::DEL_ERR, format!("Ошибка записи файла: {e}"))
+                        fail(errors::DEL_ERR, trf!("Ошибка записи файла: {e}", "File write error: {e}"))
                     })?;
                     done += n as u64;
                 }
@@ -455,7 +480,7 @@ impl Backend {
                 Err(e) => {
                     return Err(fail(
                         errors::INVALID_SERVER,
-                        format!("Загрузка прервалась: {e}"),
+                        trf!("Загрузка прервалась: {e}", "The download was interrupted: {e}"),
                     ))
                 }
             }
@@ -467,14 +492,14 @@ impl Backend {
                 };
                 let speed = done as f64 / started.elapsed().as_secs_f64().max(0.001);
                 let detail = if total > 0 {
-                    format!(
-                        "{} из {} · {}/с",
+                    trf!(
+                        "{} из {} · {}/с", "{} of {} · {}/s",
                         format_bytes(done),
                         format_bytes(total),
                         format_bytes(speed as u64)
                     )
                 } else {
-                    format!("{} · {}/с", format_bytes(done), format_bytes(speed as u64))
+                    trf!("{} · {}/с", "{} · {}/s", format_bytes(done), format_bytes(speed as u64))
                 };
                 update_task(&self.shared, &self.ctx, |t| {
                     t.kind = kind;
@@ -491,8 +516,9 @@ impl Backend {
         if total > 0 && done < total {
             return Err(fail(
                 errors::INVALID_SERVER,
-                format!(
+                trf!(
                     "Загрузка прервалась: получено {} из {}",
+                    "The download was interrupted: received {} of {}",
                     format_bytes(done),
                     format_bytes(total)
                 ),
@@ -507,7 +533,10 @@ impl Backend {
         if !ok {
             return Err(fail(
                 errors::INVALID_SERVER,
-                "Сервер вернул не APK игры (повреждённый ответ)",
+                tr!(
+                    "Сервер вернул не APK игры (повреждённый ответ)",
+                    "The server did not return a game APK (corrupted response)"
+                ),
             ));
         }
         Ok(())
@@ -539,13 +568,13 @@ impl Backend {
                 s.error = None;
                 s.running = true;
                 s.auto_launch_at = None;
-                s.show_toast("Игра запущена", ToastKind::Success);
+                s.show_toast(tr!("Игра запущена", "The game is running"), ToastKind::Success);
             }
             Err(e) => {
                 let mut s = self.shared.lock().unwrap();
                 s.error = Some(AppError {
                     code: "LAUNCH_ERR".into(),
-                    desc: "Не удалось запустить игру".into(),
+                    desc: tr!("Не удалось запустить игру", "Could not start the game").into(),
                     detail: e,
                 });
             }
@@ -557,7 +586,7 @@ impl Backend {
         let _ = self.platform.stop_game();
         let mut s = self.shared.lock().unwrap();
         s.running = false;
-        s.show_toast("Игра остановлена", ToastKind::Info);
+        s.show_toast(tr!("Игра остановлена", "The game was stopped"), ToastKind::Info);
         drop(s);
         self.ctx.request_repaint();
     }
@@ -582,7 +611,7 @@ impl Backend {
                 let mut s = self.shared.lock().unwrap();
                 s.error = Some(AppError::new(
                     errors::DEL_ERR,
-                    format!("Не удалось удалить {}: {e}", work.display()),
+                    trf!("Не удалось удалить {}: {e}", "Could not delete {}: {e}", work.display()),
                 ));
                 drop(s);
                 self.ctx.request_repaint();
@@ -592,7 +621,7 @@ impl Backend {
         let installed = self.shared.lock().unwrap().installed;
         if !installed {
             let mut s = self.shared.lock().unwrap();
-            s.show_toast("Игра удалена", ToastKind::Success);
+            s.show_toast(tr!("Игра удалена", "The game was deleted"), ToastKind::Success);
             drop(s);
             self.ctx.request_repaint();
             return;
@@ -645,7 +674,10 @@ impl Backend {
                 drop(s);
                 self.platform.open_install_permission_settings();
                 let mut s = self.shared.lock().unwrap();
-                s.show_toast("Разрешите установку неизвестных приложений", ToastKind::Info);
+                s.show_toast(tr!(
+                    "Разрешите установку неизвестных приложений",
+                    "Allow installing unknown apps"
+                ), ToastKind::Info);
                 drop(s);
                 self.ctx.request_repaint();
                 return;
@@ -654,8 +686,8 @@ impl Backend {
             let cancel = Arc::new(AtomicBool::new(false));
             s.task = Some(Task {
                 kind: TaskKind::UpdateDownload,
-                title: format!("Обновление до {version}…"),
-                detail: "Загрузка обновления лаунчера".into(),
+                title: trf!("Обновление до {version}…", "Updating to {version}…"),
+                detail: tr!("Загрузка обновления лаунчера", "Downloading the launcher update").into(),
                 fraction: None,
                 cancel: cancel.clone(),
                 session_id: None,
@@ -676,7 +708,7 @@ impl Backend {
             std::fs::create_dir_all(&dir).map_err(|e| {
                 fail(
                     errors::DEL_ERR,
-                    format!("Не удалось подготовить папку обновления: {e}"),
+                    trf!("Не удалось подготовить папку обновления: {e}", "Could not prepare the update folder: {e}"),
                 )
             })?;
             let apk = dir.join("update.apk");
@@ -686,8 +718,11 @@ impl Backend {
             }
             update_task(&self.shared, &self.ctx, |t| {
                 t.kind = TaskKind::UpdateInstall;
-                t.title = "Установка обновления…".into();
-                t.detail = "Подтвердите установку в системном окне".into();
+                t.title = tr!("Установка обновления…", "Installing the update…").into();
+                t.detail = tr!(
+                    "Подтвердите установку в системном окне",
+                    "Confirm the installation in the system dialog"
+                ).into();
                 t.fraction = None;
             });
             self.platform
@@ -698,8 +733,11 @@ impl Backend {
                 s.pending_update = true;
                 if let Some(t) = s.task.as_mut() {
                     t.kind = TaskKind::UpdateInstall;
-                    t.title = "Установка обновления…".into();
-                    t.detail = "Подтвердите установку в системном окне".into();
+                    t.title = tr!("Установка обновления…", "Installing the update…").into();
+                    t.detail = tr!(
+                        "Подтвердите установку в системном окне",
+                        "Confirm the installation in the system dialog"
+                    ).into();
                     t.fraction = None;
                 }
             }
@@ -713,7 +751,10 @@ impl Backend {
                 let _ = std::fs::remove_dir_all(&dir);
                 let mut s = self.shared.lock().unwrap();
                 s.task = None;
-                s.show_toast("Загрузка обновления остановлена", ToastKind::Info);
+                s.show_toast(tr!(
+                    "Загрузка обновления остановлена",
+                    "Update download stopped"
+                ), ToastKind::Info);
                 drop(s);
                 self.ctx.request_repaint();
             }

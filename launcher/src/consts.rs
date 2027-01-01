@@ -34,10 +34,13 @@ pub mod errors {
 
     pub fn describe(code: &str) -> &'static str {
         match code {
-            INVALID_SERVER => "Не удалось связаться с сервером и установить игру",
-            DEL_ERR => "Не удалось удалить игру",
-            CONNECT_ERR => "Не удалось связаться с localhost",
-            _ => "Неизвестная ошибка",
+            INVALID_SERVER => tr!(
+                "Не удалось связаться с сервером и установить игру",
+                "Could not reach the server and install the game"
+            ),
+            DEL_ERR => tr!("Не удалось удалить игру", "Could not delete the game"),
+            CONNECT_ERR => tr!("Не удалось связаться с localhost", "Could not connect to localhost"),
+            _ => tr!("Неизвестная ошибка", "Unknown error"),
         }
     }
 }

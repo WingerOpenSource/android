@@ -8,6 +8,7 @@ use egui::{
     RichText, Sense, TextureHandle,
 };
 
+use crate::i18n::{self, Lang};
 use crate::backend::Backend;
 use crate::consts::*;
 use crate::platform::Platform;
@@ -202,31 +203,31 @@ fn button_state(s: &Snapshot) -> BtnState {
 fn button_style(state: BtnState) -> (&'static str, ui::IconFn, Color32, Color32) {
     match state {
         BtnState::Install => (
-            "Установить",
+            tr!("Установить", "Install"),
             ui::icon_download as ui::IconFn,
             theme::BLUE,
             theme::ON_BLUE,
         ),
         BtnState::CancelInstall | BtnState::CancelUpdate => (
-            "Остановить",
+            tr!("Остановить", "Stop"),
             ui::icon_stop as ui::IconFn,
             theme::YELLOW,
             theme::ON_YELLOW,
         ),
         BtnState::Play => (
-            "Играть",
+            tr!("Играть", "Play"),
             ui::icon_play as ui::IconFn,
             theme::GREEN,
             theme::ON_GREEN,
         ),
         BtnState::StopGame => (
-            "Остановить",
+            tr!("Остановить", "Stop"),
             ui::icon_stop as ui::IconFn,
             theme::RED,
             theme::ON_RED,
         ),
         BtnState::Update => (
-            "Обновить",
+            tr!("Обновить", "Update"),
             ui::icon_update as ui::IconFn,
             theme::YELLOW,
             theme::ON_YELLOW,
@@ -477,7 +478,7 @@ impl eframe::App for LauncherApp {
                             .color(theme::TEXT),
                     );
                     ui.label(
-                        RichText::new("Лаунчер для Android")
+                        RichText::new(tr!("Лаунчер для Android", "Launcher for Android"))
                             .font(ui::font(14.0, "medium"))
                             .color(theme::TEXT_DIM),
                     );
@@ -493,25 +494,25 @@ impl eframe::App for LauncherApp {
                         )
                     } else if let UpdateState::Newer { version, .. } = &snap.update {
                         (
-                            format!("Доступно обновление {version}"),
+                            trf!("Доступно обновление {version}", "Update {version} is available"),
                             theme::YELLOW,
                             Color32::from_rgba_unmultiplied(0xFF, 0xC8, 0x45, 40),
                         )
                     } else if snap.installed && snap.running {
                         (
-                            "Игра запущена".to_owned(),
+                            tr!("Игра запущена", "The game is running").to_owned(),
                             theme::RED,
                             Color32::from_rgba_unmultiplied(0xFF, 0x62, 0x58, 40),
                         )
                     } else if snap.installed {
                         (
-                            "Игра установлена".to_owned(),
+                            tr!("Игра установлена", "The game is installed").to_owned(),
                             theme::GREEN,
                             Color32::from_rgba_unmultiplied(0x4B, 0xD8, 0x87, 38),
                         )
                     } else {
                         (
-                            "Игра не установлена".to_owned(),
+                            tr!("Игра не установлена", "The game is not installed").to_owned(),
                             theme::BLUE,
                             Color32::from_rgba_unmultiplied(0x4C, 0x8D, 0xFF, 38),
                         )
@@ -531,19 +532,28 @@ impl eframe::App for LauncherApp {
                             ui.set_width(card_w - 32.0);
                             let rows: [(&str, ui::IconFn, &str); 3] = [
                                 (
-                                    "Установка в один клик",
+                                    tr!("Установка в один клик", "One-tap install"),
                                     ui::icon_download,
-                                    "Игра скачивается с Google Drive и сразу открывается установщик",
+                                    tr!(
+                                        "Игра скачивается с Google Drive и сразу открывается установщик",
+                                        "The game is downloaded from Google Drive and the installer opens right away"
+                                    ),
                                 ),
                                 (
-                                    "Только через лаунчер",
+                                    tr!("Только через лаунчер", "Only through the launcher"),
                                     ui::icon_play,
-                                    "После установки иконка игры не появляется на рабочем столе",
+                                    tr!(
+                                        "После установки иконка игры не появляется на рабочем столе",
+                                        "The game icon does not appear on the home screen after installation"
+                                    ),
                                 ),
                                 (
-                                    "Автообновления",
+                                    tr!("Автообновления", "Automatic updates"),
                                     ui::icon_update,
-                                    "Новая версия лаунчера скачивается по жёлтой кнопке «Обновить»",
+                                    tr!(
+                                        "Новая версия лаунчера скачивается по жёлтой кнопке «Обновить»",
+                                        "The yellow “Update” button downloads the new launcher version"
+                                    ),
                                 ),
                             ];
                             for (i, (title, icon, desc)) in rows.iter().enumerate() {
@@ -588,7 +598,7 @@ impl eframe::App for LauncherApp {
                             vec2(card_w, 44.0),
                             theme::SURFACE_4,
                             theme::YELLOW,
-                            "Разрешить установку приложений",
+                            tr!("Разрешить установку приложений", "Allow app installation"),
                             Some(ui::icon_info),
                             ui::font(14.0, "semibold"),
                             true,
@@ -668,11 +678,14 @@ impl eframe::App for LauncherApp {
             let sheet_h = (screen.height() * 0.86).min(680.0);
             let y = screen.bottom() - sheet_h * t;
             let update_text = match &snap.update {
-                UpdateState::Idle => "Нажмите, чтобы проверить".to_owned(),
-                UpdateState::Checking => "Проверка…".to_owned(),
-                UpdateState::Latest(v) => format!("Установлена последняя версия ({v})"),
-                UpdateState::Newer { version, .. } => format!("Доступно обновление {version}"),
-                UpdateState::Failed => "Не удалось проверить обновления".to_owned(),
+                UpdateState::Idle => tr!("Нажмите, чтобы проверить", "Tap to check").to_owned(),
+                UpdateState::Checking => tr!("Проверка…", "Checking…").to_owned(),
+                UpdateState::Latest(v) => trf!("Установлена последняя версия ({v})", "The latest version is installed ({v})"),
+                UpdateState::Newer { version, .. } => trf!("Доступно обновление {version}", "Update {version} is available"),
+                UpdateState::Failed => tr!(
+                    "Не удалось проверить обновления",
+                    "Could not check for updates"
+                ).to_owned(),
             };
             let newer = match &snap.update {
                 UpdateState::Newer { version, apk_url } => Some((version.clone(), apk_url.clone())),
@@ -717,7 +730,7 @@ impl eframe::App for LauncherApp {
                             ui.add_space(2.0);
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Настройки")
+                                    RichText::new(tr!("Настройки", "Settings"))
                                         .font(ui::font(22.0, "bold"))
                                         .color(theme::TEXT),
                                 );
@@ -744,7 +757,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 "row_version",
                                 ui::icon_info,
-                                "Версия лаунчера",
+                                tr!("Версия лаунчера", "Launcher version"),
                                 "Winger Dash Launcher · Android 11+",
                                 Some(LAUNCHER_VERSION),
                                 false,
@@ -753,12 +766,35 @@ impl eframe::App for LauncherApp {
                             );
                             ui.add_space(6.0);
 
+                            // Язык интерфейса: нажатие переключает русский и английский.
+                            let (lang_name, other_lang) = match i18n::current() {
+                                Lang::Russian => ("Русский", Lang::English),
+                                Lang::English => ("English", Lang::Russian),
+                            };
+                            if ui::settings_row(
+                                ui,
+                                "row_language",
+                                ui::icon_info,
+                                "Язык / Language",
+                                "Русский / English",
+                                Some(lang_name),
+                                false,
+                                true,
+                                false,
+                            )
+                            .clicked()
+                            {
+                                i18n::set(other_lang);
+                                platform.save_language(other_lang);
+                            }
+                            ui.add_space(6.0);
+
                             // Проверка обновлений.
                             if ui::settings_row(
                                 ui,
                                 "row_update",
                                 ui::icon_update,
-                                "Проверить обновления",
+                                tr!("Проверить обновления", "Check for updates"),
                                 &update_text,
                                 None,
                                 false,
@@ -780,11 +816,11 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 "row_delete",
                                 ui::icon_trash,
-                                "Удалить игру",
+                                tr!("Удалить игру", "Delete game"),
                                 if installed {
-                                    "Удалить игру с устройства"
+                                    tr!("Удалить игру с устройства", "Delete the game from this device")
                                 } else {
-                                    "Игра не установлена"
+                                    tr!("Игра не установлена", "The game is not installed")
                                 },
                                 None,
                                 true,
@@ -802,7 +838,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 "row_discord",
                                 ui::icon_discord,
-                                "Discord-сервер",
+                                tr!("Discord-сервер", "Discord server"),
                                 "dsc.gg/wdps",
                                 None,
                                 false,
@@ -820,7 +856,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 "row_drive",
                                 ui::icon_link,
-                                "Страница игры",
+                                tr!("Страница игры", "Game page"),
                                 "Google Drive · Winger Dash-Android-2.2.apk",
                                 None,
                                 false,
@@ -837,7 +873,7 @@ impl eframe::App for LauncherApp {
                                 ui,
                                 "row_repo",
                                 ui::icon_link,
-                                "Исходный код",
+                                tr!("Исходный код", "Source code"),
                                 "github.com/WingerOpenSource/android",
                                 None,
                                 false,
@@ -902,7 +938,7 @@ impl eframe::App for LauncherApp {
                             ui.set_width(w - 44.0);
                             ui.vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new("Удалить игру?")
+                                    RichText::new(tr!("Удалить игру?", "Delete the game?"))
                                         .font(ui::font(20.0, "bold"))
                                         .color(theme::TEXT),
                                 );
@@ -910,7 +946,10 @@ impl eframe::App for LauncherApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(
-                                            "Игра будет удалена с устройства вместе с локальными файлами лаунчера.",
+                                            tr!(
+                                                "Игра будет удалена с устройства вместе с локальными файлами лаунчера.",
+                                                "The game will be deleted from this device together with the launcher's local files."
+                                            ),
                                         )
                                         .font(ui::font(13.5, "regular"))
                                         .color(theme::TEXT_DIM),
@@ -927,7 +966,7 @@ impl eframe::App for LauncherApp {
                                     vec2(bw, 50.0),
                                     theme::SURFACE_5,
                                     theme::TEXT,
-                                    "Отмена",
+                                    tr!("Отмена", "Cancel"),
                                     None,
                                     ui::font(15.5, "semibold"),
                                     true,
@@ -942,7 +981,7 @@ impl eframe::App for LauncherApp {
                                     vec2(bw, 50.0),
                                     theme::RED,
                                     theme::ON_RED,
-                                    "Удалить",
+                                    tr!("Удалить", "Delete"),
                                     Some(ui::icon_trash),
                                     ui::font(15.5, "bold"),
                                     true,
@@ -994,7 +1033,7 @@ impl eframe::App for LauncherApp {
                                 ui.set_width(w - 44.0);
                                 ui.vertical_centered(|ui| {
                                     ui.label(
-                                        RichText::new("Ошибка")
+                                        RichText::new(tr!("Ошибка", "Error"))
                                             .font(ui::font(21.0, "bold"))
                                             .color(theme::TEXT),
                                     );
@@ -1040,7 +1079,7 @@ impl eframe::App for LauncherApp {
                                             vec2(bw, 50.0),
                                             theme::PRIMARY,
                                             theme::ON_PRIMARY,
-                                            "Повторить",
+                                            tr!("Повторить", "Retry"),
                                             Some(ui::icon_update),
                                             ui::font(15.5, "bold"),
                                             true,
@@ -1056,7 +1095,7 @@ impl eframe::App for LauncherApp {
                                         vec2(bw, 50.0),
                                         theme::SURFACE_5,
                                         theme::TEXT,
-                                        "Закрыть",
+                                        tr!("Закрыть", "Close"),
                                         None,
                                         ui::font(15.5, "semibold"),
                                         true,

@@ -8,6 +8,7 @@ use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
 use crate::consts::*;
+use crate::i18n::Lang;
 
 const FLAG_ACTIVITY_NEW_TASK: i32 = 0x1000_0000;
 const FLAG_ACTIVITY_SINGLE_TOP: i32 = 0x2000_0000;
@@ -79,7 +80,7 @@ fn java_error(env: &mut JNIEnv, e: jni::errors::Error) -> String {
 fn as_obj<'a>(v: JValueOwned<'a>) -> Result<JObject<'a>, String> {
     match v {
         JValueOwned::Object(o) => Ok(o),
-        other => Err(format!("ожидался объект Java, получено {other:?}")),
+        other => Err(trf!("ожидался объект Java, получено {other:?}", "expected a Java object, got {other:?}")),
     }
 }
 
@@ -90,7 +91,7 @@ fn as_bool(v: JValueOwned<'_>) -> bool {
 fn as_int(v: JValueOwned) -> Result<i32, String> {
     match v {
         JValueOwned::Int(i) => Ok(i),
-        other => Err(format!("ожидалось число Java, получено {other:?}")),
+        other => Err(trf!("ожидалось число Java, получено {other:?}", "expected a Java integer, got {other:?}")),
     }
 }
 
@@ -166,6 +167,46 @@ impl Platform {
                 .map_err(|e| format!("get_string: {e}"))
         })
         .ok()
+    }
+
+    fn language_file(&self) -> PathBuf {
+        self.files_dir.join("language")
+    }
+
+    /// Язык, выбранный в настройках, а если его не выбирали — язык системы.
+    pub fn saved_language(&self) -> Lang {
+        std::fs::read_to_string(self.language_file())
+            .ok()
+            .and_then(|code| Lang::from_code(code.trim()))
+            .unwrap_or_else(|| Lang::for_system(&self.system_language().unwrap_or_default()))
+    }
+
+    pub fn save_language(&self, lang: Lang) {
+        let _ = std::fs::write(self.language_file(), lang.code());
+    }
+
+    /// Код языка системы, например "ru" (Locale.getDefault().getLanguage()).
+    fn system_language(&self) -> Result<String, String> {
+        self.with_env(|env, _activity| {
+            let locale = env
+                .call_static_method(
+                    "java/util/Locale",
+                    "getDefault",
+                    "()Ljava/util/Locale;",
+                    &[],
+                )
+                .map_err(|e| format!("Locale.getDefault: {e}"))?;
+            let locale = as_obj(locale)?;
+            let code = env
+                .call_method(&locale, "getLanguage", "()Ljava/lang/String;", &[])
+                .map_err(|e| format!("getLanguage: {e}"))?;
+            let js = JString::from(as_obj(code)?);
+            let text = env
+                .get_string(&js)
+                .map(|s| s.to_str().unwrap_or("").to_owned())
+                .map_err(|e| format!("get_string: {e}"));
+            text
+        })
     }
 
     pub fn files_dir(&self) -> &PathBuf {
@@ -548,7 +589,7 @@ impl Platform {
                 Ok(_) => Ok(()),
                 Err(e) => {
                     clear_exc(env);
-                    Err(format!("не удалось запустить игру: {e}"))
+                    Err(trf!("не удалось запустить игру: {e}", "could not start the game: {e}"))
                 }
             }
         })
@@ -683,7 +724,7 @@ impl Platform {
                 Ok(_) => Ok(()),
                 Err(e) => {
                     clear_exc(env);
-                    Err(format!("не удалось открыть удаление игры: {e}"))
+                    Err(trf!("не удалось открыть удаление игры: {e}", "could not open the game uninstaller: {e}"))
                 }
             }
         })
@@ -718,7 +759,7 @@ impl Platform {
     /// Устанавливает APK через PackageInstaller (системный диалог подтверждения).
     pub fn install_apk(&self, path: &std::path::Path) -> Result<(), String> {
         std::fs::metadata(path)
-            .map_err(|e| format!("не удалось прочитать {}: {e}", path.display()))?;
+            .map_err(|e| trf!("не удалось прочитать {}: {e}", "could not read {}: {e}", path.display()))?;
         self.reset_install_status();
         let path = path.to_path_buf();
         self.with_env(move |env, activity| {
@@ -775,13 +816,13 @@ impl Platform {
                 let stream = as_obj(stream)?;
                 let write_res = (|| -> Result<(), String> {
                     let mut src = std::fs::File::open(&path)
-                        .map_err(|e| format!("не удалось открыть APK: {e}"))?;
+                        .map_err(|e| trf!("не удалось открыть APK: {e}", "could not open the APK: {e}"))?;
                     let mut buf = vec![0u8; 256 * 1024];
                     loop {
                         use std::io::Read as _;
                         let n = src
                             .read(&mut buf)
-                            .map_err(|e| format!("ошибка чтения APK: {e}"))?;
+                            .map_err(|e| trf!("ошибка чтения APK: {e}", "APK read error: {e}"))?;
                         if n == 0 {
                             break;
                         }
@@ -800,7 +841,7 @@ impl Platform {
                         ) {
                             let msg = java_error(env, e);
                             let _ = env.delete_local_ref(arr);
-                            return Err(format!("запись APK: {msg}"));
+                            return Err(trf!("запись APK: {msg}", "writing the APK: {msg}"));
                         }
                         let _ = env.delete_local_ref(arr);
                     }

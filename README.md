@@ -26,6 +26,9 @@
 
 ---
 
+> **Язык / Language:** интерфейс доступен на русском и английском. По умолчанию используется язык системы, переключатель — в настройках.
+> The interface is available in Russian and English. It follows the system language and can be switched in the settings.
+
 ## Возможности
 
 | | |
